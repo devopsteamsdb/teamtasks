@@ -305,7 +305,7 @@ class TestTeamTasksUIAutomation(unittest.TestCase):
         self.assertEqual(self.driver.find_element(By.ID, 'filterPriority').get_attribute('value'), 'high')
 
     def test_08_clear_filters_button_action(self):
-        """Test #clearFiltersBtn resets search, status, priority, and team filter selections."""
+        """Test #clearFiltersBtn resets search, priority and team, and returns status to its default (not done)."""
         self.driver.get(f"{self.base_url}/?view=grid&mode=active")
         # Apply filters
         search_box = self.driver.find_element(By.ID, 'searchBox')
@@ -319,7 +319,7 @@ class TestTeamTasksUIAutomation(unittest.TestCase):
         time.sleep(0.3)
 
         self.assertEqual(search_box.get_attribute('value'), '')
-        self.assertEqual(self.driver.find_element(By.ID, 'filterStatus').get_attribute('value'), 'all')
+        self.assertEqual(self.driver.find_element(By.ID, 'filterStatus').get_attribute('value'), 'not-done')
         self.assertEqual(self.driver.find_element(By.ID, 'filterPriority').get_attribute('value'), 'all')
 
     # =============================================================

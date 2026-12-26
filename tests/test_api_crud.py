@@ -575,5 +575,185 @@ class TestApiCrud(unittest.TestCase):
         bad_res = self.client.get('/api/backups/..%2f..%2ftasks.db/download')
         self.assertIn(bad_res.status_code, (400, 404))
 
+    def test_task_field_validation(self):
+        """Invalid task fields are rejected with 400 and leave the task unchanged."""
+        with app.app_context():
+            team = Team(name_en='validation', name_he='בדיקה')
+            db.session.add(team)
+            db.session.flush()
+            project = Project(name='Validation Project', teams=[team])
+            db.session.add(project)
+            db.session.commit()
+            project_id = project.id
+
+        base = {'project_id': project_id, 'task': 'Valid', 'start_date': '2026-12-10', 'end_date': '2026-12-12'}
+        created = self.client.post('/api/tasks', json=base)
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(created.get_json()['task']['status'], 'status-notstarted')
+        task_url = f"/api/tasks/{created.get_json()['id']}"
+        before = self.client.get(task_url).get_json()
+
+        for bad in (
+            {'task': '  '}, {'task': None}, {'status': 'banana'}, {'priority': 'urgent'},
+            {'estimated_hours': 'abc'}, {'estimated_hours': -1}, {'estimated_hours': 'nan'},
+            {'members': 'david'}, {'team_id': 99999}, {'start_date': 'not-a-date'},
+            {'start_date': '2026-12-20'}, {'end_date': '2026-12-01'},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.client.post('/api/tasks', json={**base, **bad}).status_code, 400)
+                self.assertEqual(self.client.put(task_url, json=bad).status_code, 400)
+        self.assertEqual(self.client.put(f'{task_url}/schedule', json={'end_date': '2026-12-01'}).status_code, 400)
+        self.assertEqual(self.client.get(task_url).get_json(), before)
+
+        # Moving only the start keeps the duration
+        moved = self.client.put(f'{task_url}/schedule', json={'start_date': '2026-12-20'}).get_json()['task']
+        self.assertEqual(moved['end_date'], '2026-12-22')
+
+    def test_ai_fallback_not_started_status(self):
+        """'טרם החל' contains 'החל' and must not be read as in progress."""
+        from ai_tools import detect_fallback_action
+        with app.app_context():
+            project = Project(name='Status Project')
+            db.session.add(project)
+            db.session.flush()
+            task = Task(task='Status Task', project=project.name, project_id=project.id, status='status-done')
+            db.session.add(task)
+            db.session.commit()
+            for text, expected in (
+                ('תחזיר את משימה {} לטרם החל', 'status-notstarted'),
+                ('שים את משימה {} בתהליך', 'status-inprogress'),
+                ('משימה {} הסתיימה', 'status-done'),
+            ):
+                actions = detect_fallback_action(text.format(task.id), '')
+                self.assertEqual(actions[0]['params']['status'], expected, text)
+
+    def test_gzip_and_revalidation(self):
+        """Text responses are compressed, and unchanged scripts are answered with 304."""
+        res = self.client.get('/static/js/ui.js', headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual(res.headers.get('Content-Encoding'), 'gzip')
+        again = self.client.get('/static/js/ui.js', headers={
+            'Accept-Encoding': 'gzip', 'If-None-Match': res.headers['ETag']
+        })
+        self.assertEqual(again.status_code, 304)
+        self.assertNotIn('Content-Encoding', self.client.get('/').headers)
+
+    def test_settings_saved_in_persistent_file(self):
+        """Admin settings go to the settings file and are read back exactly."""
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'settings.env')
+            with mock.patch.dict(os.environ, {'TEAMTASKS_SETTINGS_FILE': path}):
+                name = "O'Brien #1 ${HOME} \\n"
+                res = self.client.post('/api/system/settings', json={'app_name': name})
+                self.assertTrue(res.get_json()['success'])
+                self.assertTrue(os.path.exists(path))
+                saved = self.client.get('/api/system/settings').get_json()['settings']['app_name']
+                self.assertEqual(saved, name)
+
+    def _seed(self):
+        """Two teams, members with overlapping names, one project and one task."""
+        self.client.post('/api/teams', json={'name_en': 'alpha', 'name_he': 'אלפא'})
+        self.client.post('/api/teams', json={'name_en': 'beta', 'name_he': 'ביתא'})
+        teams = {t['name_en']: t['id'] for t in self.client.get('/api/teams').get_json()}
+        for name, ids in (('ron', [teams['alpha']]), ('aaron', [teams['alpha'], teams['beta']])):
+            res = self.client.post('/api/members', json={'name_en': name, 'name_he': name, 'team_ids': ids})
+            self.assertEqual(res.status_code, 200)
+        members = {m['name_en']: m['id'] for m in self.client.get('/api/members').get_json()}
+        self.client.post('/api/projects', json={'name': 'Seed', 'team_ids': [teams['beta']]})
+        task = self.client.post('/api/tasks', json={
+            'task': 'Aaron task', 'project': 'Seed', 'members': ['aaron'], 'team_id': teams['beta'],
+            'start_date': '2026-12-20', 'end_date': '2026-12-22', 'priority': 'high',
+        }).get_json()['id']
+        return teams, members, task
+
+    def test_member_names_match_whole_name(self):
+        """'ron' must not see the tasks of 'aaron'."""
+        self._seed()
+        for name, expected in (('ron', False), ('aaron', True), ('AARON', True)):
+            tasks = self.client.get(f'/api/tasks?member={name}').get_json()
+            self.assertEqual(any(t['task'] == 'Aaron task' for t in tasks), expected, name)
+            page = self.client.get(f'/print?member={name}').get_data(as_text=True)
+            self.assertEqual('Aaron task' in page, expected, name)
+
+    def test_search_by_hebrew_member_name(self):
+        """A first, last or full Hebrew name finds the member's tasks everywhere there is a search."""
+        from mcp_server import execute_mcp_tool
+        teams, members, task = self._seed()
+        self.client.put(f"/api/members/{members['aaron']}", json={'name_he': 'רון אשכנזי'})
+        self.client.put(f"/api/members/{members['ron']}", json={'name_he': 'שרון לוי'})
+        other = self.client.post('/api/tasks', json={
+            'task': 'Sharon task', 'project': 'Seed', 'members': ['ron']
+        }).get_json()['id']
+        for text, expected in (('רון', {task}), ('אשכנזי', {task}), ('רון אשכנזי', {task}), ('שרון', {other}),
+                               ('דנה', set())):
+            found = {
+                'search': self.client.get('/api/search', query_string={'q': text}).get_json(),
+                'tasks': self.client.get('/api/tasks', query_string={'search': text}).get_json(),
+                'mcp list': execute_mcp_tool('list_tasks', {'search': text})['tasks'],
+                'mcp search': execute_mcp_tool('search_tasks', {'query': text})['tasks'],
+            }
+            for source, tasks in found.items():
+                self.assertEqual({t['id'] for t in tasks}, expected, (source, text))
+            page = self.client.get('/print', query_string={'q': text}).get_data(as_text=True)
+            self.assertEqual(('Aaron task' in page, 'Sharon task' in page), (task in expected, other in expected), text)
+
+    def test_member_rename_and_duplicates(self):
+        """Renaming a member keeps their tasks, and English names stay unique."""
+        teams, members, task = self._seed()
+        url = f"/api/members/{members['aaron']}"
+        self.assertEqual(self.client.put(url, json={'name_en': 'aharon'}).status_code, 200)
+        self.assertEqual(self.client.get(f'/api/tasks/{task}').get_json()['members'], ['aharon'])
+        for bad in ('ron', 'a,b', ' '):
+            self.assertEqual(self.client.put(url, json={'name_en': bad}).status_code, 400, bad)
+        self.assertEqual(self.client.post('/api/members', json={'name_en': 'RON', 'name_he': 'x'}).status_code, 400)
+
+    def test_delete_team_with_members_and_tasks(self):
+        """Deleting a team keeps its tasks and the members who belong to other teams."""
+        teams, members, task = self._seed()
+        self.assertEqual(self.client.put(f"/api/teams/{teams['beta']}", json={'name_en': 'alpha'}).status_code, 400)
+        self.assertEqual(self.client.delete(f"/api/teams/{teams['alpha']}").status_code, 200)
+        left = {m['name_en']: m['team_ids'] for m in self.client.get('/api/members').get_json()}
+        self.assertNotIn('ron', left)
+        self.assertEqual(left['aaron'], [teams['beta']])
+        self.assertEqual(self.client.delete(f"/api/teams/{teams['beta']}").status_code, 200)
+        self.assertIsNone(self.client.get(f'/api/tasks/{task}').get_json()['team_id'])
+
+    def test_json_backup_keeps_checklists_and_comments(self):
+        """A full or a tasks-only restore brings back checklists and comments."""
+        import io
+        import json
+        teams, members, task = self._seed()
+        sub = self.client.post(f'/api/tasks/{task}/subtasks', json={'title': 'Step'}).get_json()['id']
+        self.client.put(f'/api/subtasks/{sub}', json={'is_completed': True})
+        self.client.post(f'/api/tasks/{task}/comments', json={
+            'content': 'Note', 'author_name': 'aaron', 'member_id': members['aaron']
+        })
+        for table in ('all', 'tasks'):
+            before = self.client.get(f'/api/tasks/{task}').get_json()
+            backup = self.client.get(f'/api/backup/{table}').get_json()
+            res = self.client.post(f'/api/restore/{table}', data={
+                'file': (io.BytesIO(json.dumps(backup).encode()), 'backup.json')
+            })
+            self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+            after = self.client.get(f'/api/tasks/{task}').get_json()
+            self.assertEqual([(s['title'], s['is_completed']) for s in after['subtasks']], [('Step', True)])
+            self.assertEqual([(c['content'], c['member_id'], c['created_at']) for c in after['comments']],
+                             [('Note', members['aaron'], before['comments'][0]['created_at'])])
+
+    def test_print_page_details(self):
+        """The printed list shows dates, priority and filters, and follows archive mode and search."""
+        teams, members, task = self._seed()
+        page = self.client.get('/print?status=not-done&priority=high').get_data(as_text=True)
+        for text in ('20/12/26 - 22/12/26', 'סטטוס: הכל למעט הושלם · עדיפות: גבוהה', 'ביתא'):
+            self.assertIn(text, page)
+        self.assertNotIn('Aaron task', self.client.get('/print?q=nothing').get_data(as_text=True))
+        self.client.post(f'/api/tasks/{task}/archive')
+        self.assertNotIn('Aaron task', self.client.get('/print').get_data(as_text=True))
+        self.assertIn('Aaron task', self.client.get('/print?mode=archive').get_data(as_text=True))
+        for start in ('9999-12-20', '0001-01-02', 'x'):
+            self.assertEqual(self.client.get(f'/print?view=gantt&start_date={start}').status_code, 200)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1158,7 +1158,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
 
     with app.app_context():
         try:
-            from models import TaskComment, Subtask
+            from models import TaskComment, Subtask, assigned_to, delete_team, search_condition, rename_member_in_tasks
             global _mcp_db_initialized
             if not _mcp_db_initialized:
                 db.create_all()
@@ -1200,7 +1200,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                         if team_proj_ids:
                             conds.append(Task.project_id.in_(team_proj_ids))
                         for m_en in team_member_ens:
-                            conds.append(Task.members.ilike(f"%{m_en}%"))
+                            conds.append(assigned_to(m_en))
                         query = query.filter(or_(*conds))
 
                 # Member filter (assigned to task OR leader of task's project)
@@ -1217,12 +1217,12 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                             led_ids = [p.id for p in led_projects]
                             led_names = [p.name for p in led_projects]
                             query = query.filter(or_(
-                                Task.members.ilike(f"%{m_en}%"),
+                                assigned_to(m_en),
                                 Task.project_id.in_(led_ids),
                                 Task.project.in_(led_names)
                             ))
                         else:
-                            query = query.filter(Task.members.ilike(f"%{m_en}%"))
+                            query = query.filter(assigned_to(m_en))
 
                 # Status filter
                 status_val = arguments.get("status")
@@ -1243,14 +1243,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                 # Search keyword filter
                 search_val = arguments.get("search")
                 if search_val and str(search_val).strip():
-                    from sqlalchemy import or_
-                    pat = f"%{str(search_val).strip()}%"
-                    query = query.filter(or_(
-                        Task.task.ilike(pat),
-                        Task.project.ilike(pat),
-                        Task.notes.ilike(pat),
-                        Task.members.ilike(pat)
-                    ))
+                    query = query.filter(search_condition(str(search_val).strip()))
 
                 limit = int(arguments.get("limit") or 100)
                 tasks = query.order_by(Task.id.desc()).limit(limit).all()
@@ -1614,10 +1607,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                 sub_query = select(Subtask.task_id).filter(Subtask.title.ilike(pat))
                 comm_query = select(TaskComment.task_id).filter(TaskComment.content.ilike(pat))
                 query = Task.query.filter(or_(
-                    Task.task.ilike(pat),
-                    Task.project.ilike(pat),
-                    Task.notes.ilike(pat),
-                    Task.members.ilike(pat),
+                    search_condition(q),
                     Task.id.in_(sub_query),
                     Task.id.in_(comm_query)
                 ))
@@ -2062,7 +2052,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                 if not t_obj:
                     return {"success": False, "error": "Team not found."}
                 name_he = t_obj.name_he
-                db.session.delete(t_obj)
+                delete_team(t_obj)
                 db.session.commit()
                 _notify_db_change(app, _bump_data_version)
                 return {
@@ -2106,6 +2096,8 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                 name_he = str(arguments.get("name_he") or "").strip()
                 if not name_en or not name_he:
                     return {"success": False, "error": "Both 'name_en' and 'name_he' are required."}
+                if "," in name_en or TeamMember.query.filter(db.func.lower(TeamMember.name_en) == name_en).first():
+                    return {"success": False, "error": "'name_en' must be unique and contain no commas."}
 
                 teams_list = []
                 for tv in (arguments.get("teams") or []):
@@ -2144,12 +2136,13 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                 old_en = m_obj.name_en.strip().lower()
                 if arguments.get("new_name_en"):
                     new_en = str(arguments["new_name_en"]).strip().lower()
+                    if "," in new_en or TeamMember.query.filter(
+                        db.func.lower(TeamMember.name_en) == new_en, TeamMember.id != m_obj.id
+                    ).first():
+                        return {"success": False, "error": "'new_name_en' must be unique and contain no commas."}
                     m_obj.name_en = new_en
                     # Update references in tasks
-                    for t in Task.query.filter(Task.members.ilike(f"%{old_en}%")).all():
-                        parts = [x.strip() for x in (t.members or "").split(",") if x.strip()]
-                        parts = [new_en if x.lower() == old_en else x for x in parts]
-                        t.members = ",".join(parts)
+                    rename_member_in_tasks(old_en, new_en)
 
                 if arguments.get("new_name_he"):
                     m_obj.name_he = str(arguments["new_name_he"]).strip()
@@ -2254,7 +2247,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                     t_obj = _resolve_team(Team, db, arguments["team"])
                     if t_obj:
                         m_names = [m.name_en for m in t_obj.members if m.name_en]
-                        m_filters = [Task.members.contains(n) for n in m_names]
+                        m_filters = [assigned_to(n) for n in m_names]
                         query = query.filter(or_(Task.team_id == t_obj.id, *m_filters))
 
                 tasks = query.all()
@@ -2289,7 +2282,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict) -> dict:
                     t_obj = _resolve_team(Team, db, arguments["team"])
                     if t_obj:
                         m_names = [m.name_en for m in t_obj.members if m.name_en]
-                        m_filters = [Task.members.contains(n) for n in m_names]
+                        m_filters = [assigned_to(n) for n in m_names]
                         query = query.filter(or_(Task.team_id == t_obj.id, *m_filters))
 
                 tasks = query.all()

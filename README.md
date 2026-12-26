@@ -30,6 +30,7 @@ A modern, bilingual (Hebrew/English) task and project management platform built 
 - [Screenshots](#-screenshots)
 - [Quick Start](#-quick-start)
 - [Configuration (.env)](#-configuration-env)
+- [Upgrade & Installation Guide](UPGRADING.md)
 - [Deployment](#-deployment)
   - [Docker](#docker)
   - [Docker Compose](#docker-compose)
@@ -66,7 +67,8 @@ A modern, bilingual (Hebrew/English) task and project management platform built 
 - 🎯 **Advanced Status & Priority Filtering** - Filter by Status (*Not Started*, *In Progress*, *Done*, *Delayed*) and Priority (*High*, *Medium*, *Low*, *None*), plus the new **"All except done" (`not-done` / הכל למעט הושלם)** filter to quickly isolate active work.
 - 🧹 **One-Click Clear Filters ("נקה סינון")** - Instant reset for all active filter dimensions on Dashboard and Calendar.
 - 📦 **Task & Project Archiving** - Dedicated archive view with one-click restore.
-- 🖨️ **Printable Reports** - Clean, scoped printable summaries with instant filtering.
+- 🖨️ **Printable Reports** - List and Gantt printouts with dates, priorities and the active filters. Personal reports contain only tasks assigned to that person; printouts follow the screen, with or without the projects a leader leads.
+- 🔐 **Single Sign-On** - Optional sign-in through Keycloak / Active Directory, linked to existing members by email.
 
 ### 📅 Calendar & Workload Planning
 - 🗓️ **Weekly & Monthly Views** - Drag-and-drop planning and deadline tracking.
@@ -80,14 +82,14 @@ A modern, bilingual (Hebrew/English) task and project management platform built 
 - 🖼️ **Custom Avatar Uploads** - Built-in avatar picker and image uploader.
 
 ### ⚙️ Admin & System Diagnostics
-- 🛠️ **General Settings ("הגדרות כלליות")** - Live configuration manager for `.env` settings:
+- 🛠️ **General Settings ("הגדרות כלליות")** - Live configuration manager (saved to `instance/settings.env`):
   - Toggle between Local AI Gateway and Cloudflare.
   - Change model names and base endpoints on-the-fly without restart.
   - Test AI connectivity with real-time latency diagnostics.
 - 🩺 **System Diagnostics & Health** - Database size calculation, SQLite integrity check (`PRAGMA integrity_check`), uploads storage metrics, and active process runtime metrics.
 
 ### 💾 Backup & Restore
-- 📦 **Full System JSON Backup** - Export all tables (teams, members, projects, tasks, associations, special days) in a single JSON package.
+- 📦 **Full System JSON Backup** - Export all tables (teams, members, projects, tasks with their checklists and comments, associations, special days) in a single JSON package.
 - 🔄 **Atomic Restore** - One-click full restore with foreign key preservation, or single-table restore.
 
 ---
@@ -329,6 +331,8 @@ Visit:
 
 ## ⚙️ Configuration (.env)
 
+`.env` is the base configuration. Settings saved from the admin panel are written to `instance/settings.env`, on the same volume as the database, so they survive image upgrades. Saved settings override `.env`; delete the file to go back to `.env`.
+
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `APP_NAME` | Display name of the application | `TeamTasks` |
@@ -342,11 +346,29 @@ Visit:
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API Token | *empty* |
 | `CLOUDFLARE_MODEL` | Cloudflare Workers AI model tag (e.g. `@cf/google/gemma-4-26b-a4b-it`, `@cf/qwen/qwen3.8-27b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`) | `@cf/google/gemma-4-26b-a4b-it` |
 | `MCP_API_KEY` | Optional Bearer authorization token for remote MCP endpoints (`/mcp`, `/mcp/sse`) | *empty (open access)* |
+| `OIDC_ISSUER` | Keycloak realm URL (e.g. `https://keycloak.example.com/realms/my-realm`). Turns sign-in on | *empty (open access)* |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | Client registered in Keycloak | `teamtasks` / *empty* |
+| `PUBLIC_URL` | Public address of the site, needed behind a TLS proxy | *empty (taken from the request)* |
+| `SESSION_COOKIE_SECURE` | Set to `1` when served over HTTPS | `0` |
+| `OIDC_REQUIRE_VERIFIED_EMAIL` | Link accounts to members only by emails the directory marks as verified | `1` |
+| `SECRET_KEY` | Session signing key; generated in `instance/secret_key` when empty | *generated* |
 | `TEAMTASKS_API_URL` | Base API URL when running MCP server in remote proxy mode | *empty (direct SQLite mode)* |
+
+### Single sign-on (Keycloak / Active Directory)
+
+1. In Keycloak, create a confidential OpenID Connect client. Valid redirect URI: `<site>/auth/callback`. Valid post logout redirect URI: `<site>/`.
+2. Set the `OIDC_*` variables (and `PUBLIC_URL` behind a proxy) and restart.
+3. In the admin page, set each team member's email. On first sign-in the account is linked to the member with the same email, so existing tasks stay with that person. Changing a member's email resets the link.
+
+An account without a matching member can use the site, but sees a notice asking an administrator to add the email. The `/mcp` endpoints are not covered by sign-in; protect them with `MCP_API_KEY`.
+
+To try it locally, see [dev/keycloak/README.md](dev/keycloak/README.md).
 
 ---
 
 ## 📦 Deployment
+
+Upgrading an existing environment, or turning sign-in on? Follow [UPGRADING.md](UPGRADING.md) first.
 
 ### Docker
 
@@ -462,7 +484,7 @@ GET /api/system/settings
 ```
 Returns system configuration, masked tokens, database metrics, storage size, active project/task counts, and runtime information.
 
-#### 2. Update .env Settings Live
+#### 2. Update Settings Live (saved to `instance/settings.env`)
 ```http
 POST /api/system/settings
 Content-Type: application/json
@@ -520,6 +542,14 @@ Executes SQLite `PRAGMA integrity_check`.
 ---
 
 ## 🆕 Recent Updates & Changelog
+
+### Unreleased
+- 🔐 Optional single sign-on (Keycloak / OpenID Connect), with member emails that link accounts to existing members.
+- 💾 Admin settings are saved on the persistent volume and survive image upgrades.
+- 🎯 The projects page hides completed tasks by default; personal reports list only tasks assigned to the person. Filtering by a project leader shows the projects they lead, with a switch to only their own tasks; search also accepts Hebrew member names.
+- 🖨️ Printouts show dates, priority, project teams and active filters, and follow search and archive mode. Printing from dark mode uses light colors.
+- 🐞 Fixed: deleting a team with members, member filters matching part of a name, renaming a member detaching their tasks, JSON restore dropping checklists and comments, wrong status and project in the kanban edit form, unescaped names.
+- See [UPGRADING.md](UPGRADING.md) for what to do in an existing environment.
 
 ### v2.2.0 (Latest Release)
 - 🔌 **Full Model Context Protocol (MCP) Integration**:

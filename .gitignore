@@ -30,6 +30,7 @@ __pycache__/
 !package.json
 !package-lock.json
 !mcp.config.json
+!dev/keycloak/realm.json
 
 # Ignore archives
 *.tar

@@ -120,8 +120,17 @@ function collectVisibleTasksFromDOM() {
     const seenIds = new Set();
     const tasks = [];
 
+    // A personal report lists only tasks assigned to the member. The other views also show
+    // project leaders the tasks of the projects they lead.
+    const activeMember = String(state.activeMemberFilter || '').trim().toLowerCase();
+
     sourceElements.forEach(el => {
         if (el.classList.contains('filtered-hidden') || el.classList.contains('search-hidden')) {
+            return;
+        }
+        if (activeMember && !Array.from(el.querySelectorAll('.avatar')).some(
+            img => (img.dataset.memberName || '').trim().toLowerCase() === activeMember
+        )) {
             return;
         }
         const taskId = String(el.dataset.id || '');
@@ -567,7 +576,7 @@ export function renderReport(skipFetch = false) {
                 </div>
 
                 <!-- #1 Primary Focus Card -->
-                <div class="report-primary-card ${primaryTask.focusUrgency === 1 ? 'is-overdue-primary' : ''}" data-task-id="${escapeHtml(primaryTask.id)}">
+                <div class="report-primary-card ${primaryTask.focusUrgency === 1 ? 'is-overdue-primary' : ''}" tabindex="0" data-task-id="${escapeHtml(primaryTask.id)}">
                     <div class="report-card-top-bar">
                         <div class="report-badges-row">
                             <span class="report-rank-pill ${primaryTask.focusUrgency === 1 ? 'rank-overdue' : 'rank-primary'}">${primaryLabel}</span>
@@ -592,7 +601,7 @@ export function renderReport(skipFetch = false) {
                 ${restToday.length > 0 ? `
                     <div class="report-today-grid">
                         ${restToday.map((t, idx) => `
-                            <div class="report-today-card prio-border-${escapeHtml(t.priority || 'none')} ${t.focusUrgency === 1 ? 'is-overdue-card' : ''}" data-task-id="${escapeHtml(t.id)}">
+                            <div class="report-today-card prio-border-${escapeHtml(t.priority || 'none')} ${t.focusUrgency === 1 ? 'is-overdue-card' : ''}" tabindex="0" data-task-id="${escapeHtml(t.id)}">
                                 <div class="report-card-top-bar">
                                     <div class="report-badges-row">
                                         <span class="report-step-badge">מיקוד #${idx + 2}</span>
@@ -630,7 +639,7 @@ export function renderReport(skipFetch = false) {
 
                 <div class="report-priority-list">
                     ${priorityTasks.map((pt, idx) => `
-                        <div class="report-priority-row prio-border-${escapeHtml(pt.priority || 'none')}" data-task-id="${escapeHtml(pt.id)}">
+                        <div class="report-priority-row prio-border-${escapeHtml(pt.priority || 'none')}" tabindex="0" data-task-id="${escapeHtml(pt.id)}">
                             <div class="report-priority-main">
                                 <div class="report-badges-row">
                                     <span class="report-queue-num">#${idx + 1} בתור</span>
@@ -673,7 +682,7 @@ export function renderReport(skipFetch = false) {
 
                 <div class="report-priority-list">
                     ${delayedTasks.map(dt => `
-                        <div class="report-priority-row report-delayed-row" data-task-id="${escapeHtml(dt.id)}">
+                        <div class="report-priority-row report-delayed-row" tabindex="0" data-task-id="${escapeHtml(dt.id)}">
                             <div class="report-priority-main">
                                 <div class="report-badges-row">
                                     ${renderStatusBadge(dt.status)}
@@ -703,7 +712,7 @@ export function renderReport(skipFetch = false) {
                 <summary class="report-done-summary">✅ הצג משימות שהושלמו (${doneTasks.length})</summary>
                 <div class="report-priority-list" style="margin-top: 0.75rem;">
                     ${doneTasks.map(dt => `
-                        <div class="report-priority-row report-done-row" data-task-id="${escapeHtml(dt.id)}">
+                        <div class="report-priority-row report-done-row" tabindex="0" data-task-id="${escapeHtml(dt.id)}">
                             <div class="report-priority-main">
                                 <div class="report-badges-row">
                                     ${renderStatusBadge(dt.status)}

@@ -20,6 +20,7 @@
     <link rel="modulepreload" href="{{ url_for('static', filename='js/kanban.js') }}">
     <link rel="modulepreload" href="{{ url_for('static', filename='js/report.js') }}?v=9">
     <script src="{{ url_for('static', filename='js/theme.js') }}?v=2"></script>
+    <script src="{{ url_for('static', filename='js/session.js') }}"></script>
 </head>
 
 <body>
@@ -74,9 +75,16 @@
 
 
         <div class="search-container">
-            <input type="text" id="searchBox" placeholder="חיפוש משימות..." class="search-input" value="{{ q }}">
-            <button id="clearSearch" class="clear-search-btn">×</button>
+            <input type="text" id="searchBox" placeholder="חיפוש משימות..." aria-label="חיפוש משימות" class="search-input" value="{{ q }}">
+            <button id="clearSearch" aria-label="נקה חיפוש" class="clear-search-btn">×</button>
         </div>
+        <div class="navbar-filters">
+        <button type="button" id="filtersMenuBtn" class="filters-menu-btn" aria-expanded="false" aria-controls="filtersMenu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+            <span>סינון</span>
+            <span id="filtersMenuCount" class="filters-menu-count" hidden></span>
+        </button>
+        <div id="filtersMenu" class="filters-menu">
         <!-- Team Filter Buttons -->
         <div class="team-filter-group">
             {% for team in teams %}
@@ -97,7 +105,7 @@
         </div>
 
         <div class="filter-group-extras">
-            <select id="filterStatus" class="form-control">
+            <select id="filterStatus" aria-label="סינון לפי סטטוס" class="form-control">
                 <option value="all">כל הסטטוסים</option>
                 <option value="not-done">הכל למעט הושלם</option>
                 <option value="status-notstarted">טרם החל</option>
@@ -105,7 +113,7 @@
                 <option value="status-done">הושלם</option>
                 <option value="status-delayed">מעוכב</option>
             </select>
-            <select id="filterPriority" class="form-control">
+            <select id="filterPriority" aria-label="סינון לפי עדיפות" class="form-control">
                 <option value="all">כל העדיפויות</option>
                 <option value="high">גבוהה</option>
                 <option value="medium">בינונית</option>
@@ -116,26 +124,34 @@
                 נקה
             </button>
         </div>
+        </div>
+        </div>
         <div class="navbar-meta">
             <a href="/admin" title="ממשק ניהול" class="navbar-icon-link">
-                <img src="{{ url_for('static', filename='icons/settings.svg') }}" width="20" height="20" alt="Settings"
+                <img src="{{ url_for('static', filename='icons/settings.svg') }}" width="20" height="20" alt="ממשק ניהול"
                     class="icon-img">
             </a>
 
             <a href="/print" title="גרסת הדפסה" class="navbar-icon-link print-link">
-                <img src="{{ url_for('static', filename='icons/print.svg') }}" width="20" height="20" alt="Print"
+                <img src="{{ url_for('static', filename='icons/print.svg') }}" width="20" height="20" alt="גרסת הדפסה"
                     class="icon-img">
             </a>
             <button id="themeToggleBtn" title="החלף למצב לילה" class="navbar-icon-link">
                 <img src="{{ url_for('static', filename='icons/moon.svg') }}" width="20" height="20" alt="מצב תצוגה"
                     class="icon-img">
             </button>
+            {% include 'user_menu.html' %}
             <span style="padding-right: 1px; font-weight: 500; font-size: 0.9rem;">{{ now.strftime('%d/%m/%Y') }}</span>
         </div>
     </nav>
 
     <!-- Main Content -->
     <div class="main-container">
+        {% if auth_user and not auth_member %}
+        <div class="page-notice" role="status">
+            החשבון שלך ({{ auth_user.email or auth_user.name }}) עוד לא מקושר לחבר צוות. יש לבקש ממנהל להוסיף את האימייל הזה בעמוד הניהול.
+        </div>
+        {% endif %}
 
         <header class="dashboard-header">
             <div class="dashboard-title">
@@ -153,13 +169,24 @@
                         data-team-ids="{{ m_team_ids|join(',') }}"
                         title="{{ member.name_he }} - {{ m_team_names }}"
                         style="{% if active_team_id and (active_team_id not in m_team_ids) and (member.team_id != active_team_id) %}display:none;{% endif %}">
-                        <img src="/uploads/avatars/{{ member.avatar_path }}" class="filter-avatar"
+                        <img src="/uploads/avatars/{{ member.avatar_path }}" class="filter-avatar" alt=""
                             onerror="this.src='{{ url_for('static', filename='images/default.png') }}'">
                     </button>
                     {% endfor %}
                 </div>
             </div>
         </header>
+
+        <!-- Shown only while filtering by a member who leads projects -->
+        <div id="leaderScope" class="leader-scope" role="group" aria-label="היקף התצוגה למוביל פרויקט" hidden>
+            <button type="button" data-scope="led">כולל פרויקטים בהובלה</button>
+            <button type="button" data-scope="own">רק משימות אישיות</button>
+        </div>
+
+        <div id="statusNotice" class="status-notice" role="status" hidden>
+            <span id="statusNoticeText"></span>
+            <button type="button" id="statusNoticeShowAll">הצג הכל</button>
+        </div>
 
         <div id="viewContainerGrid" class="dashboard-view active">
             {% set ns_grid = namespace(has_visible_projects=(projects|length > 0 and not active_team_id)) %}
@@ -329,7 +356,7 @@
                         {% set show_task = False %}
                         {% endif %}
                         {% endif %}
-                        <li class="task-item {% if not show_task %}filtered-hidden{% endif %}" data-id="{{ task.id }}"
+                        <li role="button" tabindex="0" class="task-item {% if not show_task %}filtered-hidden{% endif %}" data-id="{{ task.id }}"
                             data-task-name="{{ task.task }}"
                             data-notes="{{ task.notes|default('') }}"
                             data-priority="{{ task.priority|default('none') }}" data-team-id="{{ task.team_id }}"
@@ -404,13 +431,13 @@
                                         {% set ns.shown = ns.shown + 1 %}
                                         <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                             onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                            class="avatar" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                            class="avatar" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                             data-member-name="{{ member_obj.name_en }}">
                                         {% else %}
                                         {% set _ = ns.extra_names.append(member_obj.name_he) %}
                                         <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                             onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                            class="avatar avatar-hidden" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                            class="avatar avatar-hidden" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                             data-member-name="{{ member_obj.name_en }}" style="display: none;">
                                         {% endif %}
                                         {% endif %}
@@ -445,7 +472,7 @@
                     </div>
                     <div class="kanban-column-body">
                         {% for task in col_tasks_notstarted %}
-                        <div class="task-item kanban-card" draggable="true"
+                        <div role="button" tabindex="0" class="task-item kanban-card" draggable="true"
                             data-id="{{ task.id }}"
                             data-task-name="{{ task.task }}"
                             data-notes="{{ task.notes|default('') }}"
@@ -457,6 +484,7 @@
                             data-status="{{ task.status }}"
                             data-team-id="{{ task.team_id or '' }}"
                             data-order="{{ task.order }}"
+                            data-is-archived="{{ task.is_archived|lower }}"
                             {% if task.notes %}title="{{ task.notes }}"{% endif %}>
                             <div class="kanban-card-top">
                                 <span class="kanban-project-pill" title="פרויקט">{{ task.project }}</span>
@@ -520,7 +548,7 @@
                                     {% set m_obj_teams = member_obj.teams|map(attribute='name_he')|join(', ') if member_obj.teams else (member_obj.team.name_he if member_obj.team else 'ללא צוות') %}
                                     <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                         onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                        class="avatar" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                        class="avatar" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                         data-member-name="{{ member_obj.name_en }}">
                                     {% endif %}
                                     {% endif %}
@@ -544,7 +572,7 @@
                     </div>
                     <div class="kanban-column-body">
                         {% for task in col_tasks_inprogress %}
-                        <div class="task-item kanban-card" draggable="true"
+                        <div role="button" tabindex="0" class="task-item kanban-card" draggable="true"
                             data-id="{{ task.id }}"
                             data-task-name="{{ task.task }}"
                             data-notes="{{ task.notes|default('') }}"
@@ -556,6 +584,7 @@
                             data-status="{{ task.status }}"
                             data-team-id="{{ task.team_id or '' }}"
                             data-order="{{ task.order }}"
+                            data-is-archived="{{ task.is_archived|lower }}"
                             {% if task.notes %}title="{{ task.notes }}"{% endif %}>
                             <div class="kanban-card-top">
                                 <span class="kanban-project-pill" title="פרויקט">{{ task.project }}</span>
@@ -619,7 +648,7 @@
                                     {% set m_obj_teams = member_obj.teams|map(attribute='name_he')|join(', ') if member_obj.teams else (member_obj.team.name_he if member_obj.team else 'ללא צוות') %}
                                     <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                         onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                        class="avatar" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                        class="avatar" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                         data-member-name="{{ member_obj.name_en }}">
                                     {% endif %}
                                     {% endif %}
@@ -643,7 +672,7 @@
                     </div>
                     <div class="kanban-column-body">
                         {% for task in col_tasks_delayed %}
-                        <div class="task-item kanban-card" draggable="true"
+                        <div role="button" tabindex="0" class="task-item kanban-card" draggable="true"
                             data-id="{{ task.id }}"
                             data-task-name="{{ task.task }}"
                             data-notes="{{ task.notes|default('') }}"
@@ -655,6 +684,7 @@
                             data-status="{{ task.status }}"
                             data-team-id="{{ task.team_id or '' }}"
                             data-order="{{ task.order }}"
+                            data-is-archived="{{ task.is_archived|lower }}"
                             {% if task.notes %}title="{{ task.notes }}"{% endif %}>
                             <div class="kanban-card-top">
                                 <span class="kanban-project-pill" title="פרויקט">{{ task.project }}</span>
@@ -718,7 +748,7 @@
                                     {% set m_obj_teams = member_obj.teams|map(attribute='name_he')|join(', ') if member_obj.teams else (member_obj.team.name_he if member_obj.team else 'ללא צוות') %}
                                     <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                         onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                        class="avatar" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                        class="avatar" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                         data-member-name="{{ member_obj.name_en }}">
                                     {% endif %}
                                     {% endif %}
@@ -742,7 +772,7 @@
                     </div>
                     <div class="kanban-column-body">
                         {% for task in col_tasks_done %}
-                        <div class="task-item kanban-card" draggable="true"
+                        <div role="button" tabindex="0" class="task-item kanban-card" draggable="true"
                             data-id="{{ task.id }}"
                             data-task-name="{{ task.task }}"
                             data-notes="{{ task.notes|default('') }}"
@@ -754,6 +784,7 @@
                             data-status="{{ task.status }}"
                             data-team-id="{{ task.team_id or '' }}"
                             data-order="{{ task.order }}"
+                            data-is-archived="{{ task.is_archived|lower }}"
                             {% if task.notes %}title="{{ task.notes }}"{% endif %}>
                             <div class="kanban-card-top">
                                 <span class="kanban-project-pill" title="פרויקט">{{ task.project }}</span>
@@ -817,7 +848,7 @@
                                     {% set m_obj_teams = member_obj.teams|map(attribute='name_he')|join(', ') if member_obj.teams else (member_obj.team.name_he if member_obj.team else 'ללא צוות') %}
                                     <img src="/uploads/avatars/{{ member_obj.avatar_path }}"
                                         onerror="this.src='{{ url_for('static', filename='images/default.png') }}'"
-                                        class="avatar" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
+                                        class="avatar" alt="{{ member_obj.name_he }}" title="{{ member_obj.name_he }} - {{ m_obj_teams }}"
                                         data-member-name="{{ member_obj.name_en }}">
                                     {% endif %}
                                     {% endif %}
@@ -870,13 +901,13 @@
 
 
     <!-- Create/Edit Project Modal -->
-    <div id="projectModal" class="modal">
-        <div class="modal-content">
+    <div id="projectModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+        <div class="modal-content" tabindex="-1">
             <div class="modal-header-bar">
                 <div class="modal-header-title-group">
                     <h2 id="projectModalTitle">הוסף פרויקט חדש</h2>
                 </div>
-                <span class="close-modal-project" title="סגור">&times;</span>
+                <span class="close-modal-project" role="button" tabindex="0" aria-label="סגור" title="סגור">&times;</span>
             </div>
             <input type="hidden" id="projectModalId" value="">
             <div class="form-group">
@@ -905,13 +936,13 @@
     </div>
 
     <!-- Create Task Modal -->
-    <div id="createTaskModal" class="modal">
-        <div class="modal-content modal-content-wide">
+    <div id="createTaskModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="createModalTitle">
+        <div class="modal-content modal-content-wide" tabindex="-1">
             <div class="modal-header-bar">
                 <div class="modal-header-title-group">
                     <h2 id="createModalTitle">יצירת משימה חדשה</h2>
                 </div>
-                <span class="close-modal-create" title="סגור">&times;</span>
+                <span class="close-modal-create" role="button" tabindex="0" aria-label="סגור" title="סגור">&times;</span>
             </div>
 
             <div class="task-modal-layout-grid">
@@ -997,6 +1028,7 @@
 
     <script src="{{ url_for('static', filename='flatpickr.min.js') }}"></script>
     <script src="{{ url_for('static', filename='flatpickr.he.js') }}"></script>
+    <script type="application/json" id="bootstrapData">{{ bootstrap|tojson }}</script>
     <script type="module" src="{{ url_for('static', filename='js/main.js') }}?v=9"></script>
     {% include 'ai_assistant.html' %}
     <script src="{{ url_for('static', filename='js/ai_assistant.js') }}"></script>

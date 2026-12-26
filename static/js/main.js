@@ -3,8 +3,10 @@ import * as API from './api.js';
 import * as UI from './ui.js?v=9';
 import * as Events from './events.js?v=9';
 import * as Utils from './utils.js';
-import { state, setTeams, setMembers, setProjects, setSpecialDays, setLastUpdateTimestamp, setActiveTeamFilter, setActiveMemberFilter, setStatusFilter, setPriorityFilter, setCurrentTaskItem } from './state.js';
+import { state, setTeams, setMembers, setProjects, setSpecialDays, setLastUpdateTimestamp, setActiveTeamFilter, setActiveMemberFilter, setOwnTasksOnly, setStatusFilter, setPriorityFilter, setCurrentTaskItem } from './state.js';
 import { subscribeLiveSync } from './live_sync.js';
+import { initNavbarMenu } from './navbar_menu.js';
+import { initKeyboard } from './keyboard.js';
 
 // Expose for global coordination (e.g. AI Assistant)
 window.mainUI = UI;
@@ -40,19 +42,34 @@ async function checkForUpdates() {
     }
 }
 
-async function init() {
-    UI.updateDOMElements();
-    UI.initializeFlatpickr();
-
-    // Load Initial Data
-    const [teams, members, projects, versionData, specialDays] = await Promise.all([
+/** Data embedded in the page by the server; falls back to the API if it is missing. */
+async function loadInitialData() {
+    const embedded = document.getElementById('bootstrapData');
+    if (embedded) {
+        try {
+            return JSON.parse(embedded.textContent);
+        } catch (e) {
+            console.error('Invalid embedded data, loading from API:', e);
+        }
+    }
+    const [teams, members, projects, version, specialDays] = await Promise.all([
         API.fetchTeams(),
         API.fetchMembers(),
         API.fetchProjects(),
         API.fetchVersion(),
         API.fetchSpecialDays()
     ]);
+    return { teams, members, projects, version, specialDays };
+}
 
+async function init() {
+    UI.updateDOMElements();
+    UI.initializeFlatpickr();
+
+    // Load Initial Data
+    const { teams, members, projects, version: versionData, specialDays, currentMemberId } = await loadInitialData();
+
+    state.currentMemberId = currentMemberId || null;
     setTeams(teams);
     setMembers(members);
     setProjects(projects);
@@ -69,6 +86,8 @@ async function init() {
     UI.setLastListenersCallback(Events.attachEventListeners);
     Events.attachEventListeners();
     Events.attachGlobalListeners();
+    initKeyboard();
+    initNavbarMenu();
 
     // Start fast polling (every 1.5 seconds) and check on tab visibility restore
     setInterval(checkForUpdates, 1500);
@@ -116,9 +135,6 @@ async function init() {
     const storedStatus = urlStatus || localStorage.getItem('activeStatusFilter');
     if (storedStatus) {
         setStatusFilter(storedStatus);
-        if (UI.elements.filterStatus) {
-            UI.elements.filterStatus.value = storedStatus;
-        }
     }
 
     const storedPriority = localStorage.getItem('activePriorityFilter');
@@ -133,6 +149,7 @@ async function init() {
     if (storedMember) {
         setActiveMemberFilter(storedMember);
     }
+    setOwnTasksOnly(localStorage.getItem('ownTasksOnly') === '1');
 
     const urlView = urlParams.get('view');
     const storedView = urlView || localStorage.getItem('teamtasks_view_mode') || 'grid';

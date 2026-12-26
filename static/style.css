@@ -5184,4 +5184,234 @@ html.dark-mode .report-header-icon {
     }
 }
 
+/* Navbar filters: inline when they fit, a dropdown menu when they do not (see js/navbar_menu.js) */
+.navbar-filters,
+.filters-menu {
+    display: contents;
+}
 
+.filters-menu-btn {
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    height: 30px;
+    padding: 0 0.75rem;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    border-radius: var(--radius-md);
+    color: #334155;
+    font-size: 0.825rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.filters-menu-btn:hover,
+.navbar.filters-open .filters-menu-btn {
+    border-color: #6366f1;
+    color: #4f46e5;
+}
+
+.filters-menu-count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: #4f46e5;
+    color: #ffffff;
+    font-size: 0.72rem;
+    line-height: 18px;
+    text-align: center;
+    box-sizing: border-box;
+}
+
+.navbar-compact .navbar-filters {
+    display: block;
+    position: relative;
+    margin-inline-end: auto;
+}
+
+.navbar-compact .filters-menu-btn {
+    display: inline-flex;
+}
+
+.navbar-compact .filters-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    inset-inline-start: 0;
+    width: 300px;
+    padding: 0.75rem;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+}
+
+.navbar-compact.filters-open .filters-menu {
+    display: block;
+}
+
+.navbar-compact .team-filter-group {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.navbar-compact .filter-group-extras {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #e2e8f0;
+}
+
+html.dark-mode .filters-menu-btn,
+html.dark-mode .navbar-compact .filters-menu {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
+html.dark-mode .filters-menu-btn:hover,
+html.dark-mode .navbar.filters-open .filters-menu-btn {
+    border-color: #818cf8;
+    color: #ffffff;
+}
+
+html.dark-mode .navbar-compact .filter-group-extras {
+    border-top-color: #334155;
+}
+
+/* Visible keyboard focus */
+.task-item:focus-visible,
+[data-task-id][tabindex]:focus-visible,
+.filter-avatar-btn:focus-visible,
+[class^="close-modal"]:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+}
+
+.modal-content:focus {
+    outline: none;
+}
+
+/* Active status filter notice */
+.status-notice {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+    color: var(--secondary);
+    font-size: 0.8rem;
+}
+
+.page-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+    padding: 0.55rem 0.9rem;
+    background: #fffbeb;
+    border: 1px solid #f59e0b;
+    border-radius: var(--radius-md);
+    color: #92400e;
+    font-size: 0.9rem;
+}
+
+.leader-scope {
+    display: flex;
+    width: fit-content;
+    margin-bottom: 0.6rem;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+/* The report always lists only the member's own tasks */
+body[data-view-mode="report"] .leader-scope,
+.leader-scope[hidden] {
+    display: none;
+}
+
+.leader-scope button {
+    padding: 0.25rem 0.7rem;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    color: var(--secondary);
+    font-family: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.leader-scope button[aria-pressed="true"] {
+    background: rgba(59, 130, 246, 0.12);
+    color: var(--primary);
+}
+
+.status-notice[hidden] {
+    display: none;
+}
+
+.status-notice button {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--primary);
+    font-size: inherit;
+    cursor: pointer;
+}
+
+.status-notice button:hover,
+.status-notice button:focus-visible {
+    text-decoration: underline;
+}
+
+.filter-group-extras select.form-control.filter-active {
+    border-color: var(--primary);
+}
+
+html.dark-mode .page-notice {
+    background-color: #3b2a0a;
+    border-color: #d97706;
+    color: #fcd34d;
+}
+
+/* Signed-in user */
+.navbar-user {
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+
+.navbar-logout {
+    color: inherit;
+    text-decoration: underline;
+}
+
+.auth-page {
+    max-width: 420px;
+    margin: 15vh auto 0;
+    padding: 2rem;
+    text-align: center;
+}
+
+.auth-page p {
+    margin: 1rem 0 1.5rem;
+}
+
+.member-email {
+    font-size: 0.78rem;
+    color: #64748b;
+}
+
+.member-email.missing {
+    font-style: italic;
+}
+
+@media print {
+    .leader-scope,
+    .status-notice,
+    .page-notice {
+        display: none;
+    }
+}

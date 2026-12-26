@@ -520,8 +520,8 @@ document.addEventListener('DOMContentLoaded', () => {
         grid.innerHTML = avatars.map(av => {
             const isSelected = selectedPredefinedAvatar === av.filename;
             return `
-                <div class="predefined-avatar-item ${isSelected ? 'selected' : ''}" data-filename="${av.filename}" data-url="${av.url}" title="בחר אווטאר">
-                    <img src="${av.url}" alt="${av.filename}">
+                <div class="predefined-avatar-item ${isSelected ? 'selected' : ''}" data-filename="${escapeHtml(av.filename)}" data-url="${escapeHtml(av.url)}" title="בחר אווטאר">
+                    <img src="${escapeHtml(av.url)}" alt="${escapeHtml(av.filename)}">
                     <span class="avatar-check-badge"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span>
                 </div>
             `;
@@ -582,8 +582,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="team-card" data-team-id="${team.id}">
                 <div class="team-card-header">
                     <div class="team-title-wrap">
-                        <span class="team-name" dir="rtl">${team.name_he}</span>
-                        <span class="team-name-en" dir="ltr">(${team.name_en})</span>
+                        <span class="team-name" dir="rtl">${escapeHtml(team.name_he)}</span>
+                        <span class="team-name-en" dir="ltr">(${escapeHtml(team.name_en)})</span>
                     </div>
                     <div class="team-actions">
                         <button class="btn-icon-small edit-team" data-team-id="${team.id}" title="ערוך צוות">
@@ -615,17 +615,18 @@ document.addEventListener('DOMContentLoaded', () => {
                         const otherTeams = (member.teams || []).filter(t => t.id !== team.id);
                         const otherTeamsHtml = otherTeams.length > 0 ? `
                             <div class="member-other-teams">
-                                ${otherTeams.map(t => `<span class="team-badge-pill" title="משויך גם לצוות ${t.name_he}" dir="rtl">${t.name_he}</span>`).join('')}
+                                ${otherTeams.map(t => `<span class="team-badge-pill" title="משויך גם לצוות ${escapeHtml(t.name_he)}" dir="rtl">${escapeHtml(t.name_he)}</span>`).join('')}
                             </div>
                         ` : '';
                         return `
                         <div class="member-item">
                             <div class="member-info">
-                            <img src="/uploads/avatars/${member.avatar_path}" class="member-avatar" alt="${member.name_he}"
+                            <img src="/uploads/avatars/${escapeHtml(member.avatar_path)}" class="member-avatar" alt="${escapeHtml(member.name_he)}"
                                  onerror="this.src='/static/images/default.png'">
                                 <div class="member-names">
-                                    <span class="member-name-he" dir="rtl">${member.name_he}</span>
-                                    <span class="member-name-en" dir="ltr">${member.name_en}</span>
+                                    <span class="member-name-he" dir="rtl">${escapeHtml(member.name_he)}</span>
+                                    <span class="member-name-en" dir="ltr">${escapeHtml(member.name_en)}</span>
+                                    <span class="member-email ${member.email ? '' : 'missing'}" dir="auto">${member.email ? escapeHtml(member.email) : 'לא הוגדר אימייל'}</span>
                                     ${otherTeamsHtml}
                                 </div>
                             </div>
@@ -728,6 +729,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('memberModalTitle').textContent = currentMember ? 'ערוך חבר צוות' : 'הוסף חבר צוות';
         document.getElementById('memberNameEn').value = currentMember ? currentMember.name_en : '';
         document.getElementById('memberNameHe').value = currentMember ? currentMember.name_he : '';
+        document.getElementById('memberEmail').value = currentMember ? (currentMember.email || '') : '';
 
         if (currentMember && currentMember.avatar_path && currentMember.avatar_path.startsWith('avatar_')) {
             selectedPredefinedAvatar = currentMember.avatar_path;
@@ -762,9 +764,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <label class="team-checkbox-card ${isChecked ? 'checked' : ''}">
                         <input type="checkbox" name="memberTeams" value="${t.id}" ${isChecked ? 'checked' : ''}>
-                        <span class="team-checkbox-label" title="${t.name_he} (${t.name_en})">
-                            <span class="team-checkbox-he" dir="rtl">${t.name_he}</span>
-                            <span class="team-checkbox-en" dir="ltr">(${t.name_en})</span>
+                        <span class="team-checkbox-label" title="${escapeHtml(t.name_he)} (${escapeHtml(t.name_en)})">
+                            <span class="team-checkbox-he" dir="rtl">${escapeHtml(t.name_he)}</span>
+                            <span class="team-checkbox-en" dir="ltr">(${escapeHtml(t.name_en)})</span>
                         </span>
                     </label>
                 `;
@@ -944,7 +946,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             return `
                                 <tr class="special-day-row" data-id="${day.id}">
                                     <td>
-                                        <span class="special-day-color-dot" style="background-color: ${color};" title="${color}"></span>
+                                        <span class="special-day-color-dot" style="background-color: ${escapeHtml(color)};" title="${escapeHtml(color)}"></span>
                                     </td>
                                     <td>
                                         <span class="special-day-date-badge">${escapeHtml(dateDisp)}</span>
@@ -1148,7 +1150,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function deleteTeam(teamId) {
-        if (!confirm('האם אתה בטוח שברצונך למחוק צוות זה? פעולה זו תמחק גם את כל חברי הצוות.')) {
+        if (!confirm('האם אתה בטוח שברצונך למחוק צוות זה? חברים שמשויכים רק לצוות הזה יימחקו. חברים שמשויכים לצוותים נוספים יישארו בהם.')) {
             return;
         }
 
@@ -1198,6 +1200,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const payload = { 
                 name_en: nameEn, 
                 name_he: nameHe,
+                email: document.getElementById('memberEmail').value.trim(),
                 team_ids: selectedTeamIds
             };
             if (selectedPredefinedAvatar && !selectedFile) {
@@ -1502,7 +1505,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 const result = await res.json();
                 if (result.success) {
-                    showToast('ההגדרות נשמרו בהצלחה בקובץ .env ומנוע ה-AI עודכן!', 'success');
+                    showToast('ההגדרות נשמרו בהצלחה ומנוע ה-AI עודכן!', 'success');
                     if (result.ai_status) {
                         updateAiBadges(result.ai_status);
                     }
@@ -1565,7 +1568,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (testResultTitle) testResultTitle.textContent = `חיבור תקין בהצלחה! (זמן תגובה: ${result.latency_ms}ms)`;
                         if (testResultDetails) {
                             const provText = result.is_airgapped ? 'שער מקומי מבודד (Airgapped)' : 'Cloudflare Workers AI';
-                            testResultDetails.innerHTML = `<strong>ספק:</strong> ${provText} | <strong>מודל:</strong> <code>${result.model}</code> | <strong>תשובה:</strong> <em>${result.reply || 'OK'}</em>`;
+                            testResultDetails.innerHTML = `<strong>ספק:</strong> ${provText} | <strong>מודל:</strong> <code>${escapeHtml(result.model)}</code> | <strong>תשובה:</strong> <em>${escapeHtml(result.reply || 'OK')}</em>`;
                         }
                     } else {
                         aiTestResultBox.className = 'test-result-box error';
@@ -1852,7 +1855,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         select.innerHTML = Object.entries(grouped).map(([cat, list]) => {
             const label = categoryNamesHe[cat] || cat;
-            const opts = list.map(t => `<option value="${t.name}">${t.name} — ${t.title || ''}</option>`).join('');
+            const opts = list.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} — ${t.title || ''}</option>`).join('');
             return `<optgroup label="${label}">${opts}</optgroup>`;
         }).join('');
 
@@ -1945,10 +1948,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="mcp-tool-card">
                     <div class="mcp-tool-card-top">
                         <div>
-                            <code class="mcp-tool-name" dir="ltr">${t.name}</code>
+                            <code class="mcp-tool-name" dir="ltr">${escapeHtml(t.name)}</code>
                             <div class="mcp-tool-title-he">${t.title || ''}</div>
                         </div>
-                        <button type="button" class="btn btn-secondary btn-sm btn-try-mcp-tool" data-tool="${t.name}">
+                        <button type="button" class="btn btn-secondary btn-sm btn-try-mcp-tool" data-tool="${escapeHtml(t.name)}">
                             בדוק כלי
                         </button>
                     </div>

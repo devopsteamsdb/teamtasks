@@ -62,8 +62,10 @@ docker run --rm -v teamtasks-uploads:/data -v $(pwd):/backup \
 
 ## Environment Variables
 
-- `FLASK_ENV`: Set to `production` for production deployment (default)
 - `FLASK_APP`: Application entry point (default: `app.py`)
+- Sign-in (`OIDC_*`, `PUBLIC_URL`, `SESSION_COOKIE_SECURE`), `MCP_API_KEY` and AI settings: see the [README](README.md#-configuration-env).
+
+Pass them with `-e NAME=value`, `--env-file`, or `environment:` in Compose. They can also be written to `settings.env` in the `/app/instance` volume, which is where the admin page saves its settings. That file wins over the environment.
 
 ---
 
@@ -99,6 +101,8 @@ docker-compose logs --tail=100
 ---
 
 ## Updating the Application
+
+Before the first update to a version with sign-in, read [UPGRADING.md](UPGRADING.md): settings saved in the admin page of older versions live inside the container and must be copied out first.
 
 ### Pull Latest Image
 ```bash
@@ -190,7 +194,9 @@ If you have existing avatars in `static/images/`:
 
 ## Security Notes
 
-- The application runs in production mode (`FLASK_ENV=production`)
+- Without `OIDC_ISSUER` the site is open to everyone who can reach it
+- `/mcp` is not covered by sign-in: set `MCP_API_KEY`
+- The `/app/instance` volume holds the database, saved API keys and the session key: restrict access to it and to its backups
 - Debug mode is disabled in production
 - Uploaded files are limited to 5MB
 - Only image files are accepted (PNG, JPG, JPEG, GIF)

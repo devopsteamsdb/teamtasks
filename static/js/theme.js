@@ -86,3 +86,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
 // Run immediately to prevent FOUC
 initTheme();
+
+// Paper is white: print with the light colors, then return to the chosen theme
+let printedFromDark = false;
+window.addEventListener('beforeprint', () => {
+    printedFromDark = document.documentElement.classList.contains(themeConfig.darkClass);
+    applyTheme(false);
+});
+window.addEventListener('afterprint', () => {
+    if (printedFromDark) applyTheme(true);
+});

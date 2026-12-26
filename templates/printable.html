@@ -67,6 +67,14 @@
                 {% endfor %}
             </select>
 
+            {% if member_leads %}
+            <select id="ledFilter" class="no-print" onchange="updateFilter('led', this.value)"
+                style="padding: 4px; border-radius: 4px; border: 1px solid #ccc; font-family: inherit; margin-left: 5px;">
+                <option value="">רק משימות אישיות</option>
+                <option value="1" {% if request.args.get('led')=='1' %}selected{% endif %}>כולל פרויקטים בהובלה</option>
+            </select>
+            {% endif %}
+
             <select id="projectFilter" class="no-print" onchange="updateFilter('project', this.value)"
                 style="padding: 4px; border-radius: 4px; border: 1px solid #ccc; font-family: inherit; margin-left: 5px; max-width: 150px;">
                 <option value="">כל הפרויקטים</option>
@@ -104,6 +112,9 @@
             </button>
 
             <span style="margin-right: 10px;">הופק בתאריך: <span id="printDate"></span></span>
+            {% if filter_summary %}
+            <div class="print-filter-summary">{{ filter_summary|join(' · ') }}</div>
+            {% endif %}
         </div>
     </div>
 
@@ -116,7 +127,7 @@
         {% if project_items|length > 0 %}
         {% set ns.found_tasks = true %}
         {% set first_task = project_items|first %}
-        {% set team_name = first_task.obj.team.name_he if first_task.obj and first_task.obj.team else '' %}
+        {% set team_name = project_team_names.get(project) or (first_task.obj.team.name_he if first_task.obj.team else '') %}
 
         <div class="print-gantt-project">
             <div class="print-gantt-project-header">
@@ -160,7 +171,7 @@
                         </div>
                         <div class="print-gantt-task-sub">
                             <span class="print-status-pill {{ task.status }}">
-                                {{ task.status|replace('status-inprogress', 'בתהליך')|replace('status-done', 'הושלם')|replace('status-notstarted', 'טרם החל')|replace('status-delayed', 'מעוכב') }}
+                                {{ status_labels.get(task.status, task.status) }}
                             </span>
                             {% if item.subtasks_text %}
                             <span class="print-subtask-badge" title="צ'ק-ליסט">☑ {{ item.subtasks_text }}</span>
@@ -229,7 +240,7 @@
         {% for project in projects %}
         {% set project_tasks = tasks|selectattr('project', 'equalto', project)|list %}
         {% set first_task = project_tasks|first %}
-        {% set team_name = first_task.team.name_he if first_task and first_task.team else '' %}
+        {% set team_name = project_team_names.get(project) or (first_task.team.name_he if first_task and first_task.team else '') %}
 
         {% if project_tasks|length > 0 %}
         {% set ns_table.found_tasks = true %}
@@ -243,10 +254,12 @@
             <table class="print-tasks">
                 <thead>
                     <tr>
-                        <th style="width: 40%;">משימה</th>
+                        <th style="width: 33%;">משימה</th>
                         <th>חברים</th>
-                        <th style="width: 10%;">סטטוס</th>
-                        <th style="width: 30%;">הערות</th>
+                        <th style="width: 9%;">סטטוס</th>
+                        <th style="width: 8%;">עדיפות</th>
+                        <th style="width: 12%;">תאריכים</th>
+                        <th style="width: 24%;">הערות</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -271,8 +284,15 @@
                             {% endfor %}
                         </td>
                         <td>
-                            {{ task.status|replace('status-inprogress', 'בתהליך')|replace('status-done',
-                            'הסתיים')|replace('status-notstarted', 'טרם החל')|replace('status-delayed', 'בעיכוב') }}
+                            {{ status_labels.get(task.status, task.status) }}
+                        </td>
+                        <td>{{ priority_labels.get(task.priority, '-') if task.priority != 'none' else '-' }}</td>
+                        <td>
+                            {% set start = task.start_date or task.end_date %}
+                            {% set end = task.end_date or task.start_date %}
+                            {% if start %}
+                            <span class="print-dates" dir="ltr">{{ start.strftime('%d/%m/%y') }}{% if start != end %} - {{ end.strftime('%d/%m/%y') }}{% endif %}</span>
+                            {% else %}-{% endif %}
                         </td>
                         <td>
                             {% if task.notes %}

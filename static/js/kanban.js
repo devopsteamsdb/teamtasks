@@ -97,11 +97,14 @@ export function initKanbanDragAndDrop() {
 
             // Persist to backend
             try {
-                await API.updateTask(taskId, { status: targetStatus });
-                notifyDataChanged();
+                const res = await API.updateTask(taskId, { status: targetStatus });
+                if (!res.success) throw new Error(res.error);
             } catch (err) {
                 console.error('Failed to update task status via Kanban drop:', err);
+                window.mainUI?.showToast('הסטטוס לא נשמר', 'error');
             }
+            // Also after a failure: puts the card back in its saved column
+            notifyDataChanged();
         };
     });
 }

@@ -1,0 +1,36 @@
+{
+  "realm": "teamtasks",
+  "enabled": true,
+  "sslRequired": "none",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["he", "en"],
+  "defaultLocale": "he",
+  "clients": [
+    {
+      "clientId": "teamtasks",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "local-test-only",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:5000/auth/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5000/"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "david", "enabled": true, "emailVerified": true,
+      "email": "david@example.test", "firstName": "David", "lastName": "Demo",
+      "credentials": [{ "type": "password", "value": "local-test", "temporary": false }]
+    },
+    {
+      "username": "michal", "enabled": true, "emailVerified": true,
+      "email": "michal@example.test", "firstName": "Michal", "lastName": "Demo",
+      "credentials": [{ "type": "password", "value": "local-test", "temporary": false }]
+    }
+  ]
+}

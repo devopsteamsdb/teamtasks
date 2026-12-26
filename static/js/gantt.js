@@ -204,14 +204,17 @@ export async function updateTaskDates(taskId, startStr, endStr) {
 
     // 3. Persist to API
     try {
-        await API.updateTask(taskId, {
+        const res = await API.updateTask(taskId, {
             start_date: startStr,
             end_date: endStr
         });
-        notifyDataChanged();
+        if (!res.success) throw new Error(res.error);
     } catch (err) {
         console.error('Failed to update task dates:', err);
+        window.mainUI?.showToast('התאריכים לא נשמרו', 'error');
     }
+    // Also after a failure: reloads the saved dates
+    notifyDataChanged();
 }
 
 export function renderGantt() {
@@ -383,7 +386,7 @@ export function renderGantt() {
             headerTitle += ` - ${specialNames}`;
             const badgeColor = (primarySpecial && primarySpecial.color) ? primarySpecial.color : '#f59e0b';
             specialIndicatorHtml = `
-                <span class="gantt-special-badge" style="background-color: ${badgeColor};" title="${escapeHtml(specialNames)}">
+                <span class="gantt-special-badge" style="background-color: ${escapeHtml(badgeColor)};" title="${escapeHtml(specialNames)}">
                     ★ ${escapeHtml(primarySpecial.name)}
                 </span>
             `;
@@ -392,7 +395,7 @@ export function renderGantt() {
         daysHeaderHtml += `
             <div class="gantt-day-header-cell ${isToday ? 'is-today' : ''} ${isWeekend ? 'is-weekend' : ''} ${isSpecialDay ? 'is-special-day' : ''}"
                  style="width: calc(100% / ${DAYS_COUNT});"
-                 title="${headerTitle}"
+                 title="${escapeHtml(headerTitle)}"
                  data-date="${isoDate}">
                 <span class="day-letter">${dayLetter}</span>
                 <span class="day-num">${d.getDate()}</span>
@@ -431,7 +434,7 @@ export function renderGantt() {
 
             // Left Cell (Task details)
             const leftCellHtml = `
-                <div class="gantt-left-cell task-title-cell" data-task-id="${task.id}" title="${escapeHtml(displayName)} - לחץ לפתיחת פרטים">
+                <div class="gantt-left-cell task-title-cell" role="button" tabindex="0" data-task-id="${task.id}" title="${escapeHtml(displayName)} - לחץ לפתיחת פרטים">
                     <span class="gantt-prio-dot" style="background-color: ${prioColor};"></span>
                     <span class="gantt-task-name">${escapeHtml(displayName)}</span>
                     <span class="gantt-status-pill ${task.status}">${statusLabel}</span>
@@ -454,7 +457,7 @@ export function renderGantt() {
                     const specialNames = daySpecials.map(s => s.name).join(', ');
                     cellTitle = `יום מיוחד: ${specialNames}`;
                     if (primarySpecial && primarySpecial.color) {
-                        cellCustomStyle = `border-bottom-color: ${primarySpecial.color};`;
+                        cellCustomStyle = `border-bottom-color: ${escapeHtml(primarySpecial.color)};`;
                     }
                 }
 

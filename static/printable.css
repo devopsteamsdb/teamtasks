@@ -29,7 +29,16 @@ body {
     width: 100%;
     border-bottom: 1px solid #ccc;
     padding-bottom: 0.5rem;
-    page-break-inside: avoid;
+}
+
+.print-filter-summary {
+    margin-top: 0.4rem;
+    color: #000;
+    font-weight: 600;
+}
+
+.print-dates {
+    white-space: nowrap;
 }
 
 .print-project-title {
@@ -446,10 +455,17 @@ body {
         display: none !important;
     }
 
+    /* Long projects may span pages: rows stay whole, titles stay with their table */
     .print-project {
         border-bottom: 1px solid #000;
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
+    }
+
+    .print-project-title {
+        break-after: avoid;
+    }
+
+    .print-tasks tr {
+        break-inside: avoid;
     }
 
     .print-gantt-project {

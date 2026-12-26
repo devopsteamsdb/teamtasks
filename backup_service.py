@@ -423,6 +423,12 @@ def restore_backup(filename, app=None, db=None, on_version_bump=None):
         except Exception as e:
             logger.warning(f"Disposing SQLAlchemy engine after restore: {e}")
 
+    # Backups made by older versions may lack newer columns
+    if app and db:
+        from models import ensure_member_account_columns
+        with app.app_context():
+            ensure_member_account_columns()
+
     # Step 7: Trigger version bump
     if callable(on_version_bump):
         try:

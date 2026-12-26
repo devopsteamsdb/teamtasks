@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>התחברות - לוח משימות</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
+    <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+    <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+</head>
+
+<body>
+    <main class="auth-page">
+        <h1>TeamTasks</h1>
+        <p>{{ message }}</p>
+        <a href="{{ url_for('auth.login') }}" class="btn btn-primary">התחברות</a>
+    </main>
+</body>
+
+</html>

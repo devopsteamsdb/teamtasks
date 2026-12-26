@@ -2,7 +2,7 @@ import re
 import json
 import logging
 from datetime import datetime, date, timedelta
-from models import db, Team, TeamMember, Project, Task, SpecialDay
+from models import db, Team, TeamMember, Project, Task, SpecialDay, assigned_to, delete_team
 
 logger = logging.getLogger(__name__)
 
@@ -1238,8 +1238,9 @@ def detect_fallback_action(user_msg, ai_reply, history=None):
         'status-delayed': ['מעוכב', 'מעוכבת', 'עיכוב', 'ממתין', 'ממתינה', 'תקוע', 'תקועה', 'delayed', 'hold'],
         'status-notstarted': ['טרם החל', 'לא החל', 'לא התחיל', 'טרם התחיל', 'טרם בוצע', 'not started', 'notstarted', 'איפוס סטטוס', 'לאפס סטטוס', 'החזר לטרם החל', 'תחזיר לטרם החל']
     }
-    for st, keywords in status_keywords.items():
-        if any(kw in action_context for kw in keywords):
+    # Not-started goes first: 'טרם החל' contains 'החל', which on its own means in progress
+    for st in ('status-notstarted', 'status-inprogress', 'status-done', 'status-delayed'):
+        if any(kw in action_context for kw in status_keywords[st]):
             target_status = st
             break
 
@@ -1728,12 +1729,12 @@ def _action_list_tasks(params):
                 led_ids = [p.id for p in led_projects]
                 led_names = [p.name for p in led_projects]
                 query = query.filter(
-                    (Task.members.like(f"%{m_en}%")) |
+                    assigned_to(m_en) |
                     (Task.project_id.in_(led_ids)) |
                     (Task.project.in_(led_names))
                 )
             else:
-                query = query.filter(Task.members.like(f"%{m_en}%"))
+                query = query.filter(assigned_to(m_en))
             
     tasks = query.order_by(Task.id.desc()).limit(25).all()
     if not tasks:
@@ -2218,7 +2219,7 @@ def _action_delete_team(params):
         return {'action': 'delete_team', 'status': 'error', 'error': 'צוות למחיקה לא נמצא'}
 
     name = team.name_he
-    db.session.delete(team)
+    delete_team(team)
     db.session.commit()
     return {
         'action': 'delete_team',
@@ -2255,6 +2256,9 @@ def _action_create_member(params):
 
     if not name_he or not name_en or not team_id:
         return {'action': 'create_member', 'status': 'error', 'error': 'נדרש שם עברי, שם אנגלי וצוות'}
+
+    if ',' in name_en or TeamMember.query.filter(db.func.lower(TeamMember.name_en) == name_en).first():
+        return {'action': 'create_member', 'status': 'error', 'error': 'כבר קיים חבר צוות עם השם הזה באנגלית, או שהשם כולל פסיק'}
 
     member = TeamMember(name_he=name_he, name_en=name_en, team_id=team_id)
     if target_team and target_team not in member.teams:

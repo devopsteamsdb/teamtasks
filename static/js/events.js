@@ -1,5 +1,5 @@
 // Event Listeners
-import { state, setActiveTeamFilter, setActiveMemberFilter, setCurrentTaskItem, setStatusFilter, setPriorityFilter } from './state.js';
+import { state, setActiveTeamFilter, setActiveMemberFilter, setOwnTasksOnly, setCurrentTaskItem, setStatusFilter, setPriorityFilter } from './state.js';
 import * as UI from './ui.js?v=9';
 import * as API from './api.js';
 import * as Utils from './utils.js';
@@ -241,16 +241,20 @@ export function attachEventListeners() {
         });
     }
 
+    // Project leader: wide view or own tasks only
+    document.querySelectorAll('#leaderScope button').forEach(btn => {
+        btn.onclick = () => {
+            setOwnTasksOnly(btn.dataset.scope === 'own');
+            UI.applyFilters();
+        };
+    });
+
     // Status Filter
     if (UI.elements.filterStatus) {
         UI.elements.filterStatus.onchange = (e) => {
             const val = e.target.value;
             setStatusFilter(val);
-            if (val && val !== 'all') {
-                localStorage.setItem('activeStatusFilter', val);
-            } else {
-                localStorage.removeItem('activeStatusFilter');
-            }
+            localStorage.setItem('activeStatusFilter', val);
             UI.applyFilters();
         };
     }
@@ -269,6 +273,16 @@ export function attachEventListeners() {
         };
     }
 
+    // "Show all" in the status filter notice
+    const showAllBtn = document.getElementById('statusNoticeShowAll');
+    if (showAllBtn) {
+        showAllBtn.onclick = () => {
+            setStatusFilter('all');
+            localStorage.setItem('activeStatusFilter', 'all');
+            UI.applyFilters();
+        };
+    }
+
     // Clear All Filters
     if (UI.elements.clearFiltersBtn) {
         UI.elements.clearFiltersBtn.onclick = () => {
@@ -279,7 +293,8 @@ export function attachEventListeners() {
             // Reset State
             setActiveTeamFilter(null);
             setActiveMemberFilter(null);
-            setStatusFilter('all');
+            setOwnTasksOnly(false);
+            setStatusFilter(null); // Back to the default of the current view
             setPriorityFilter('all');
 
             // Clear Local Storage
@@ -300,7 +315,6 @@ export function attachEventListeners() {
             }
 
             // Reset Dropdowns & Search
-            if (UI.elements.filterStatus) UI.elements.filterStatus.value = 'all';
             if (UI.elements.filterPriority) UI.elements.filterPriority.value = 'all';
             if (UI.elements.searchBox) UI.elements.searchBox.value = '';
             if (UI.elements.clearSearchBtn) UI.elements.clearSearchBtn.style.display = 'none';

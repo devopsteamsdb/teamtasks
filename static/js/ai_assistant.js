@@ -882,9 +882,9 @@ window.openStandaloneTaskModal = async function(taskId) {
                 const isChecked = taskMembersList.includes(memberVal) || taskMembersList.includes(memberDisplayName);
 
                 label.innerHTML = `
-                    <input type="checkbox" value="${memberVal}" data-img="${avatarSrc}" ${isChecked ? 'checked' : ''}>
-                    <img src="${avatarSrc}" class="avatar-sm" onerror="this.src='/static/images/default.png'" alt="${memberDisplayName}">
-                    <span>${memberDisplayName}</span>
+                    <input type="checkbox" value="${this.escapeHtml(memberVal)}" data-img="${this.escapeHtml(avatarSrc)}" ${isChecked ? 'checked' : ''}>
+                    <img src="${this.escapeHtml(avatarSrc)}" class="avatar-sm" onerror="this.src='/static/images/default.png'" alt="${this.escapeHtml(memberDisplayName)}">
+                    <span>${this.escapeHtml(memberDisplayName)}</span>
                 `;
                 membersContainer.appendChild(label);
             });

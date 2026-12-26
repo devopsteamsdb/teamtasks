@@ -2,6 +2,7 @@ from flask import Flask, render_template, redirect, url_for, request, jsonify, s
 from sqlalchemy import case, distinct, or_, and_, event
 from sqlalchemy.engine import Engine
 from werkzeug.utils import secure_filename
+import gzip
 import os
 import time
 import json
@@ -51,9 +52,14 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
 
 
 # Import models and initialize db
-from models import db, Team, TeamMember, Task, SpecialDay, Project, project_teams, project_leaders, member_teams, Subtask, TaskComment
+from models import db, Team, TeamMember, Task, SpecialDay, Project, project_teams, project_leaders, member_teams, Subtask, TaskComment, ensure_member_account_columns, assigned_to, search_condition, rename_member_in_tasks, delete_team
+from settings_store import read_env_file, update_env_file
+from task_validation import TaskValidationError, clean_task_fields, ensure_date_order
 from datetime import datetime, date, timedelta
 db.init_app(app)
+
+import auth
+auth.init_app(app)
 
 # Ensure upload directory exists
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -127,19 +133,54 @@ def add_cache_headers(response):
     if (
         request.path in ['/', '/api/version']
         or request.path.startswith('/api/')
-        or request.path.endswith(('.js', '.css'))
     ):
         response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
         response.headers['Pragma'] = 'no-cache'
         response.headers['Expires'] = '0'
+    elif request.path.endswith(('.js', '.css')):
+        # Always revalidate, but let the browser reuse its copy when the ETag still matches (304)
+        response.headers['Cache-Control'] = 'no-cache'
     elif request.path.startswith('/static/') or request.path.startswith('/uploads/'):
         response.headers['Cache-Control'] = 'public, max-age=300, stale-while-revalidate=3600'
+    return _compress_response(response)
+
+
+COMPRESSIBLE_MIMETYPES = {
+    'text/html', 'text/css', 'text/javascript', 'application/javascript', 'application/json', 'image/svg+xml'
+}
+
+
+def _compress_response(response):
+    """Gzip text responses for clients that support it. MCP streams and file downloads are left alone."""
+    is_static = request.path.startswith('/static/')
+    if (
+        response.status_code != 200
+        or request.method == 'HEAD'
+        or response.mimetype not in COMPRESSIBLE_MIMETYPES
+        or request.path.startswith('/mcp')
+        or (response.is_streamed and not is_static)
+        or 'Content-Encoding' in response.headers
+        or 'Content-Disposition' in response.headers and not is_static
+    ):
+        return response
+    response.vary.add('Accept-Encoding')
+    if 'gzip' not in request.accept_encodings:
+        return response
+
+    response.direct_passthrough = False
+    body = response.get_data()
+    if len(body) < 1024:
+        return response
+    response.set_data(gzip.compress(body, compresslevel=5, mtime=0))
+    response.headers['Content-Encoding'] = 'gzip'
+    etag, _ = response.get_etag()
+    if etag:
+        response.set_etag(etag, weak=True)
     return response
 
 
-@app.route('/api/version')
-def api_version():
-    global _last_data_version
+def _current_data_version():
+    """Timestamp of the last data change, including writes made by other workers."""
     try:
         # Check database file modification time (including WAL & SHM files for multi-worker consistency)
         db_path = os.path.join(app.instance_path, 'tasks.db')
@@ -153,13 +194,14 @@ def api_version():
                     file_mtime = max(file_mtime, os.path.getmtime(candidate))
                 except OSError:
                     pass
-        current_version = max(_last_data_version, file_mtime)
-
-        response = jsonify({'timestamp': current_version})
-        response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate, max-age=0'
-        return response
+        return max(_last_data_version, file_mtime)
     except Exception:
-        return jsonify({'timestamp': _last_data_version})
+        return _last_data_version
+
+
+@app.route('/api/version')
+def api_version():
+    return jsonify({'timestamp': _current_data_version()})
 
 # API endpoint to get tasks
 def _get_member_task_filter(member_en):
@@ -170,7 +212,7 @@ def _get_member_task_filter(member_en):
     led_projects = Project.query.filter(
         Project.leaders.any(db.func.lower(TeamMember.name_en) == member_key)
     ).all()
-    conditions = [Task.members.contains(member_en)]
+    conditions = [assigned_to(member_en)]
     if led_projects:
         led_ids = [p.id for p in led_projects]
         led_names = [p.name for p in led_projects]
@@ -210,8 +252,7 @@ def api_get_tasks():
         if m_cond is not None:
             query = query.filter(m_cond)
     if search:
-        search_term = f"%{search}%"
-        query = query.filter(Task.task.ilike(search_term) | Task.notes.ilike(search_term))
+        query = query.filter(search_condition(search.strip()))
         
     tasks = query.all()
     return jsonify([t.to_dict() for t in tasks])
@@ -235,53 +276,16 @@ def api_add_task():
     project = project_obj.name
     project_id = project_obj.id
         
-    task = data.get('task')
-    if not task or not task.strip():
-        task = "ללא שם"
-    members = ','.join(data.get('members', []))
-    status = data.get('status')
-    priority = data.get('priority', 'none')
-    notes = data.get('notes', '')
-    team_id = data.get('team_id')
-    if not team_id and project_obj.teams:
-        team_id = project_obj.teams[0].id
-    
-    # Calendar fields (v3)
-    start_date = data.get('start_date')
-    end_date = data.get('end_date')
-    estimated_hours = data.get('estimated_hours')
-    
-    # Parse date strings to date objects if provided
-    from datetime import datetime
-    if start_date and start_date.strip():
-        try:
-            start_date = datetime.fromisoformat(start_date).date()
-        except (ValueError, AttributeError):
-            start_date = None
-    else:
-        start_date = None
-        
-    if end_date and end_date.strip():
-        try:
-            end_date = datetime.fromisoformat(end_date).date()
-        except (ValueError, AttributeError):
-            end_date = None
-    else:
-        end_date = None
-            
-    new_task = Task(
-        project_id=project_id,
-        project=project, 
-        task=task, 
-        members=members, 
-        status=status, 
-        priority=priority, 
-        notes=notes, 
-        team_id=team_id,
-        start_date=start_date,
-        end_date=end_date,
-        estimated_hours=estimated_hours
-    )
+    try:
+        fields = clean_task_fields({'task': None, 'notes': '', **data})
+        ensure_date_order(fields.get('start_date'), fields.get('end_date'))
+    except TaskValidationError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+
+    if not fields.get('team_id') and project_obj.teams:
+        fields['team_id'] = project_obj.teams[0].id
+
+    new_task = Task(project_id=project_id, project=project, **fields)
     db.session.add(new_task)
     db.session.commit()
     
@@ -294,6 +298,13 @@ def api_edit_task(id):
     if request.method == 'GET':
         return jsonify(task.to_dict())
     data = request.json or {}
+
+    try:
+        fields = clean_task_fields(data)
+        if 'start_date' in fields or 'end_date' in fields:
+            ensure_date_order(fields.get('start_date', task.start_date), fields.get('end_date', task.end_date))
+    except TaskValidationError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     
     if 'project_id' in data and data['project_id']:
         project_obj = db.session.get(Project, data['project_id'])
@@ -308,37 +319,8 @@ def api_edit_task(id):
         else:
             task.project = data['project']
             
-    task.task = data.get('task', task.task)
-    task.members = ','.join(data.get('members', task.members.split(',')))
-    task.status = data.get('status', task.status)
-    task.priority = data.get('priority', task.priority)
-    task.notes = data.get('notes', task.notes)
-    task.team_id = data.get('team_id', task.team_id)
-    
-    # Handle calendar fields (v3)
-    from datetime import datetime
-    if 'start_date' in data:
-        start_date = data.get('start_date')
-        if start_date:
-            try:
-                task.start_date = datetime.fromisoformat(start_date).date()
-            except (ValueError, AttributeError):
-                pass
-        else:
-            task.start_date = None
-    
-    if 'end_date' in data:
-        end_date = data.get('end_date')
-        if end_date:
-            try:
-                task.end_date = datetime.fromisoformat(end_date).date()
-            except (ValueError, AttributeError):
-                pass
-        else:
-            task.end_date = None
-    
-    if 'estimated_hours' in data:
-        task.estimated_hours = data.get('estimated_hours')
+    for field, value in fields.items():
+        setattr(task, field, value)
 
     # Handle archiving
     if 'is_archived' in data:
@@ -426,9 +408,12 @@ def api_task_comments(id):
             
         author_name = data.get('author_name', 'מערכת').strip()
         author_avatar = data.get('author_avatar', '')
+        member_id = data.get('member_id')
+        member = db.session.get(TeamMember, member_id) if isinstance(member_id, int) else None
         
         comment = TaskComment(
             task_id=id,
+            member_id=member.id if member else None,
             content=content,
             author_name=author_name,
             author_avatar=author_avatar
@@ -673,10 +658,14 @@ def api_update_team(id):
     team = db.get_or_404(Team, id)
     data = request.json
     
-    if 'name_en' in data:
-        team.name_en = data['name_en'].strip().lower()
-    if 'name_he' in data:
-        team.name_he = data['name_he'].strip()
+    name_en = str(data.get('name_en', team.name_en) or '').strip().lower()
+    name_he = str(data.get('name_he', team.name_he) or '').strip()
+    if not name_en or not name_he:
+        return jsonify({'success': False, 'error': 'יש למלא שם באנגלית ושם בעברית'}), 400
+    if Team.query.filter(Team.name_en == name_en, Team.id != id).first():
+        return jsonify({'success': False, 'error': 'כבר קיים צוות עם השם הזה באנגלית'}), 400
+    team.name_en = name_en
+    team.name_he = name_he
     
     db.session.commit()
     
@@ -686,7 +675,7 @@ def api_update_team(id):
 @app.route('/api/teams/<int:id>', methods=['DELETE'])
 def api_delete_team(id):
     team = db.get_or_404(Team, id)
-    db.session.delete(team)
+    delete_team(team)
     db.session.commit()
     
     return jsonify({'success': True})
@@ -706,6 +695,34 @@ def api_get_all_members():
     members = TeamMember.query.order_by(TeamMember.name_he).all()
     return jsonify([member.to_dict() for member in members])
 
+def _member_name_error(name_en, name_he, member_id=None):
+    """Tasks refer to members by English name, so it must be unique and free of the list separator."""
+    if not name_en or not name_he:
+        return 'יש למלא שם באנגלית ושם בעברית'
+    if ',' in name_en:
+        return 'השם באנגלית לא יכול לכלול פסיק'
+    if TeamMember.query.filter(db.func.lower(TeamMember.name_en) == name_en, TeamMember.id != (member_id or 0)).first():
+        return 'כבר קיים חבר צוות עם השם הזה באנגלית'
+    return None
+
+
+def _set_member_email(member, value):
+    """Set the email that links a member to a sign-in account. Returns an error message or None."""
+    email = str(value or '').strip().lower() or None
+    if email == member.email:
+        return None
+    if email:
+        if len(email) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            return 'כתובת האימייל אינה תקינה'
+        with db.session.no_autoflush:
+            other = TeamMember.query.filter_by(email=email).first()
+        if other and other is not member:
+            return f'האימייל כבר משויך ל{other.name_he}'
+    member.email = email
+    member.oidc_account = None  # Linked again at the next sign-in with the new email
+    return None
+
+
 # Add a member globally or to teams
 @app.route('/api/members', methods=['POST'])
 def api_add_member():
@@ -719,8 +736,9 @@ def api_add_member():
     elif team_ids is None:
         team_ids = []
     
-    if not name_en or not name_he:
-        return jsonify({'success': False, 'error': 'Both English and Hebrew names are required'}), 400
+    name_error = _member_name_error(name_en, name_he)
+    if name_error:
+        return jsonify({'success': False, 'error': name_error}), 400
     
     member = TeamMember(
         team_id=team_ids[0] if team_ids else None,
@@ -728,6 +746,9 @@ def api_add_member():
         name_he=name_he,
         avatar_path=avatar_path
     )
+    email_error = _set_member_email(member, data.get('email'))
+    if email_error:
+        return jsonify({'success': False, 'error': email_error}), 400
     for tid in team_ids:
         t = db.session.get(Team, tid)
         if t and t not in member.teams:
@@ -748,8 +769,9 @@ def api_add_team_member(team_id):
     avatar_path = data.get('avatar_path', 'default.png')
     team_ids = data.get('team_ids')
     
-    if not name_en or not name_he:
-        return jsonify({'success': False, 'error': 'Both English and Hebrew names are required'}), 400
+    name_error = _member_name_error(name_en, name_he)
+    if name_error:
+        return jsonify({'success': False, 'error': name_error}), 400
     
     member = TeamMember(
         team_id=team_id,
@@ -757,6 +779,9 @@ def api_add_team_member(team_id):
         name_he=name_he,
         avatar_path=avatar_path
     )
+    email_error = _set_member_email(member, data.get('email'))
+    if email_error:
+        return jsonify({'success': False, 'error': email_error}), 400
     if team_ids is not None:
         target_tids = set(team_ids)
         target_tids.add(team_id)
@@ -777,11 +802,24 @@ def api_add_team_member(team_id):
 def api_update_member(member_id):
     member = db.get_or_404(TeamMember, member_id)
     data = request.json or {}
+
+    name_en = str(data.get('name_en', member.name_en) or '').strip().lower()
+    name_he = str(data.get('name_he', member.name_he) or '').strip()
+    if (name_en, name_he) != (member.name_en, member.name_he):
+        # Duplicates that already exist can still be edited, as long as the English name stays
+        same_name = name_en == member.name_en.strip().lower()
+        name_error = _member_name_error(name_en, name_he, member_id) if not (same_name and name_he) else None
+        if name_error:
+            return jsonify({'success': False, 'error': name_error}), 400
+
+    if 'email' in data:
+        email_error = _set_member_email(member, data['email'])
+        if email_error:
+            return jsonify({'success': False, 'error': email_error}), 400
     
-    if 'name_en' in data:
-        member.name_en = data['name_en'].strip().lower()
-    if 'name_he' in data:
-        member.name_he = data['name_he'].strip()
+    rename_member_in_tasks(member.name_en, name_en)
+    member.name_en = name_en
+    member.name_he = name_he
     if 'avatar_path' in data:
         member.avatar_path = data['avatar_path']
     if 'team_ids' in data:
@@ -864,15 +902,7 @@ def api_search():
         return jsonify([])
     
     # Search in task name, project, notes, and members
-    search_pattern = f'%{query}%'
-    tasks = Task.query.filter(
-        or_(
-            Task.task.like(search_pattern),
-            Task.project.like(search_pattern),
-            Task.notes.like(search_pattern),
-            Task.members.like(search_pattern)
-        )
-    ).all()
+    tasks = Task.query.filter(search_condition(query)).all()
     
     return jsonify([task.to_dict() for task in tasks])
 
@@ -891,7 +921,7 @@ def _apply_calendar_team_filter(query, team_id):
         if team:
             member_names = [m.name_en for m in team.members if m.name_en]
             if member_names:
-                member_filters = [Task.members.contains(name) for name in member_names]
+                member_filters = [assigned_to(name) for name in member_names]
                 return query.filter(or_(Task.team_id == tid, *member_filters))
         return query.filter(Task.team_id == tid)
     return query
@@ -1038,7 +1068,7 @@ def api_calendar_workload():
         
         if core_names:
             # Filter tasks: Assigned to Team OR Assigned to any Core Member
-            member_filters = [Task.members.contains(name) for name in core_names]
+            member_filters = [assigned_to(name) for name in core_names]
             query = query.filter(or_(Task.team_id == tid, *member_filters))
         else:
             query = query.filter(Task.team_id == tid)
@@ -1085,47 +1115,30 @@ def api_calendar_workload():
 @app.route('/api/tasks/<int:id>/schedule', methods=['PUT'])
 def api_update_task_schedule(id):
     """Update task scheduling information (dates and estimated hours)"""
-    from datetime import datetime
-    
     task = db.get_or_404(Task, id)
     data = request.json or {}
-    old_start = task.start_date
-    old_end = task.end_date
-    
-    # Update start_date
-    if 'start_date' in data:
-        start_date = data.get('start_date')
-        if start_date:
-            try:
-                task.start_date = datetime.fromisoformat(start_date).date()
-            except (ValueError, AttributeError):
-                return jsonify({'success': False, 'error': 'Invalid start_date format'}), 400
-        else:
-            task.start_date = None
-    
-    # Update end_date
-    if 'end_date' in data:
-        end_date = data.get('end_date')
-        if end_date:
-            try:
-                task.end_date = datetime.fromisoformat(end_date).date()
-            except (ValueError, AttributeError):
-                return jsonify({'success': False, 'error': 'Invalid end_date format'}), 400
-        else:
-            task.end_date = None
-    elif 'start_date' in data and task.start_date and old_end:
-        # When moving start_date without specifying end_date (e.g. calendar drag & drop),
-        # preserve duration if old_start existed, or ensure end_date >= start_date
-        if old_start:
-            delta = task.start_date - old_start
-            task.end_date = old_end + delta
-        elif task.start_date > old_end:
-            task.end_date = task.start_date
-    
-    # Update estimated_hours
-    if 'estimated_hours' in data:
-        task.estimated_hours = data.get('estimated_hours')
-    
+
+    try:
+        fields = clean_task_fields({
+            k: v for k, v in data.items() if k in ('start_date', 'end_date', 'estimated_hours')
+        })
+        new_start = fields.get('start_date', task.start_date)
+
+        if 'start_date' in fields and 'end_date' not in fields and new_start and task.end_date:
+            # When moving start_date without specifying end_date (e.g. calendar drag & drop),
+            # preserve duration if a start existed, or ensure end_date >= start_date
+            if task.start_date:
+                fields['end_date'] = task.end_date + (new_start - task.start_date)
+            elif new_start > task.end_date:
+                fields['end_date'] = new_start
+
+        if 'start_date' in fields or 'end_date' in fields:
+            ensure_date_order(new_start, fields.get('end_date', task.end_date))
+    except TaskValidationError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+
+    for field, value in fields.items():
+        setattr(task, field, value)
     db.session.commit()
     
     return jsonify({'success': True, 'task': task.to_dict()})
@@ -1247,6 +1260,8 @@ def init_db():
                         conn.commit()
                 except Exception:
                     pass
+
+            ensure_member_account_columns()
 
             # Migrate existing team_member.team_id to member_teams table
             members_dirty = False
@@ -1907,6 +1922,28 @@ def api_backup_table(table_name):
     response.headers['Content-Disposition'] = f'attachment; filename=backup_{table_name}_{int(time.time())}.json'
     return response
 
+def _restore_task_details(task_id, item):
+    """Replace the checklist and comments of a restored task with those in the backup, if it has them."""
+    if isinstance(item.get('subtasks'), list):
+        Subtask.query.filter_by(task_id=task_id).delete()
+        for order, sub in enumerate(item['subtasks'], start=1):
+            if str(sub.get('title') or '').strip():
+                db.session.add(Subtask(task_id=task_id, title=str(sub['title']).strip(),
+                                       is_completed=bool(sub.get('is_completed')), order=sub.get('order') or order))
+    if isinstance(item.get('comments'), list):
+        TaskComment.query.filter_by(task_id=task_id).delete()
+        for com in item['comments']:
+            if not str(com.get('content') or '').strip():
+                continue
+            member = db.session.get(TeamMember, com['member_id']) if com.get('member_id') else None
+            comment = TaskComment(task_id=task_id, content=com['content'], author_name=com.get('author_name') or 'מערכת',
+                                  author_avatar=com.get('author_avatar') or 'default.png',
+                                  member_id=member.id if member else None)
+            if com.get('created_at_iso'):
+                comment.created_at = datetime.fromisoformat(com['created_at_iso'])
+            db.session.add(comment)
+
+
 @app.route('/api/restore/<string:table_name>', methods=['POST'])
 def api_restore_table(table_name):
     """Import table data from JSON with comprehensive validation and relationship preservation"""
@@ -2069,6 +2106,8 @@ def api_restore_table(table_name):
                 }
                 if not clean['name_en'] or not clean['name_he']:
                     continue
+                if item.get('email'):
+                    clean['email'] = str(item['email']).strip().lower()
                 m = TeamMember(**clean)
                 if clean['id']:
                     db.session.merge(m)
@@ -2177,9 +2216,11 @@ def api_restore_table(table_name):
                     continue
                 t = Task(**clean)
                 if clean['id']:
-                    db.session.merge(t)
+                    t = db.session.merge(t)
                 else:
                     db.session.add(t)
+                db.session.flush()
+                _restore_task_details(t.id, item)
                 task_count += 1
             db.session.flush()
             restored_counts['tasks'] = task_count
@@ -2285,6 +2326,8 @@ def api_restore_table(table_name):
                     }
                     if not clean['name_en'] or not clean['name_he']:
                         continue
+                    if item.get('email'):
+                        clean['email'] = str(item['email']).strip().lower()
                     m = TeamMember(**clean)
                     if clean['id']:
                         merged = db.session.merge(m)
@@ -2340,9 +2383,11 @@ def api_restore_table(table_name):
                         continue
                     t = Task(**clean)
                     if clean['id']:
-                        db.session.merge(t)
+                        t = db.session.merge(t)
                     else:
                         db.session.add(t)
+                    db.session.flush()
+                    _restore_task_details(t.id, item)
                     count += 1
 
             elif table_name == 'special_days':
@@ -2480,54 +2525,6 @@ def api_delete_db_backup(filename):
 
 
 # --- General System & Environment Settings ---
-
-def get_env_file_path():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
-
-def read_env_file():
-    path = get_env_file_path()
-    env_vars = {}
-    if os.path.exists(path):
-        with open(path, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith('#') and '=' in line:
-                    key, val = line.split('=', 1)
-                    env_vars[key.strip()] = val.strip().strip('"').strip("'")
-    return env_vars
-
-def update_env_file(updates: dict):
-    path = get_env_file_path()
-    lines = []
-    found_keys = set()
-    if os.path.exists(path):
-        with open(path, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-
-    new_lines = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped and not stripped.startswith('#') and '=' in stripped:
-            key, _ = stripped.split('=', 1)
-            key = key.strip()
-            if key in updates:
-                new_lines.append(f"{key}={updates[key]}\n")
-                found_keys.add(key)
-                continue
-        new_lines.append(line)
-
-    for key, val in updates.items():
-        if key not in found_keys:
-            if new_lines and not new_lines[-1].endswith('\n'):
-                new_lines[-1] += '\n'
-            new_lines.append(f"{key}={val}\n")
-
-    with open(path, 'w', encoding='utf-8') as f:
-        f.writelines(new_lines)
-
-    for k, v in updates.items():
-        os.environ[k] = str(v)
-
 
 @app.route('/api/system/settings', methods=['GET'])
 def api_get_system_settings():
@@ -2699,7 +2696,7 @@ def api_update_system_settings():
         new_status = ai_service.get_status()
         return jsonify({
             'success': True,
-            'message': 'ההגדרות נשמרו בהצלחה בקובץ .env ומנוע ה-AI עודכן',
+            'message': 'ההגדרות נשמרו בהצלחה ומנוע ה-AI עודכן',
             'ai_status': new_status
         })
     except Exception as e:
@@ -3128,6 +3125,8 @@ def api_execute_mcp_tool():
 
 @app.route('/')
 def index():
+    # Read the version before the data, so a change made meanwhile still triggers a refresh
+    data_version = _current_data_version()
     project_filter = request.args.get('project')
     member_filter = request.args.get('member')
     team_filter = request.args.get('team')
@@ -3153,15 +3152,7 @@ def index():
 
     # Search Logic
     if query_str:
-        search_pattern = f'%{query_str}%'
-        query = query.filter(
-            or_(
-                Task.task.like(search_pattern),
-                Task.project.like(search_pattern),
-                Task.notes.like(search_pattern),
-                Task.members.like(search_pattern)
-            )
-        )
+        query = query.filter(search_condition(query_str.strip()))
 
     if project_filter:
         query = query.filter(Task.project == project_filter)
@@ -3205,13 +3196,30 @@ def index():
         else:
             project_teams[project.name] = "כללי"
         project_leaders_map[project.name] = [m.name_en for m in project.leaders if m.name_en]
+
+    # Initial data for the frontend, so the page is interactive without waiting for API calls
+    bootstrap = {
+        'teams': [t.to_dict() for t in teams],
+        'members': [m.to_dict() for m in members],
+        'projects': [p.to_dict() for p in Project.query.order_by(Project.name).all()],
+        'specialDays': [d.to_dict() for d in SpecialDay.query.order_by(SpecialDay.date).all()],
+        'version': {'timestamp': data_version},
+        'currentMemberId': getattr(auth.current_member(), 'id', None),
+    }
     
-    return render_template('index.html', tasks=tasks, projects=projects, members=members, teams=teams, project_teams=project_teams, project_leaders_map=project_leaders_map, active_team_id=active_team_id, active_team_members=active_team_members, q=query_str, mode=mode)
+    return render_template('index.html', bootstrap=bootstrap, tasks=tasks, projects=projects, members=members, teams=teams, project_teams=project_teams, project_leaders_map=project_leaders_map, active_team_id=active_team_id, active_team_members=active_team_members, q=query_str, mode=mode)
 
 
 
 
 
+
+
+PRINT_STATUS_LABELS = {
+    'not-done': 'הכל למעט הושלם', 'status-notstarted': 'טרם החל', 'status-inprogress': 'בתהליך',
+    'status-delayed': 'מעוכב', 'status-done': 'הושלם',
+}
+PRINT_PRIORITY_LABELS = {'high': 'גבוהה', 'medium': 'בינונית', 'low': 'נמוכה', 'none': 'ללא'}
 
 
 @app.route('/print')
@@ -3224,20 +3232,25 @@ def print_view():
     status_filter = request.args.get('status')
     priority_filter = request.args.get('priority')
 
+    search = request.args.get('q', '').strip()
+    is_archive = request.args.get('mode') == 'archive'
+    include_led = request.args.get('led') == '1'
+
     # Base query for filtering
-    query = Task.query.filter(Task.is_archived == False)
+    query = Task.query.filter(Task.is_archived == is_archive)
 
     # Apply filters that limit the SCOPE of projects (Team, Member, Status, Priority)
     # We apply these FIRST so we can get the list of relevant projects.
     if member_filter:
-        m_cond = _get_member_task_filter(member_filter)
-        if m_cond is not None:
-            query = query.filter(m_cond)
+        # Like the personal report: only tasks assigned to the member. 'led=1' adds the projects they lead
+        query = query.filter(_get_member_task_filter(member_filter) if include_led else assigned_to(member_filter))
+    if search:
+        query = query.filter(search_condition(search))
     if team_filter and str(team_filter).isdigit():
         tid = int(team_filter)
         team_obj = db.session.get(Team, tid)
         if team_obj and team_obj.members:
-            member_filters = [Task.members.contains(m.name_en) for m in team_obj.members if m.name_en]
+            member_filters = [assigned_to(m.name_en) for m in team_obj.members if m.name_en]
             query = query.filter(or_(Task.team_id == tid, *member_filters))
         else:
             query = query.filter(Task.team_id == tid)
@@ -3276,8 +3289,29 @@ def print_view():
     # Get all teams and members dynamically
     teams = Team.query.all()
     members = TeamMember.query.order_by(TeamMember.name_he).all()
+    project_team_names = {p.name: ', '.join(t.name_he for t in p.teams) for p in Project.query.all()}
+
+    # The filter controls are hidden on paper, so the page states what it was filtered by
+    filter_summary = []
+    if is_archive:
+        filter_summary.append('ארכיון')
+    filter_summary += [f'צוות: {t.name_he}' for t in teams if str(t.id) == team_filter]
+    filter_summary += [f'חבר צוות: {m.name_he}' for m in members if m.name_en == member_filter]
+    member_leads = bool(member_filter) and Project.query.filter(
+        Project.leaders.any(TeamMember.name_en == member_filter)
+    ).first() is not None
+    if member_leads and include_led:
+        filter_summary.append('כולל פרויקטים בהובלה')
+    if project_filter:
+        filter_summary.append(f'פרויקט: {project_filter}')
+    if status_filter in PRINT_STATUS_LABELS:
+        filter_summary.append(f'סטטוס: {PRINT_STATUS_LABELS[status_filter]}')
+    if priority_filter in PRINT_PRIORITY_LABELS:
+        filter_summary.append(f'עדיפות: {PRINT_PRIORITY_LABELS[priority_filter]}')
+    if search:
+        filter_summary.append(f'חיפוש: {search}')
     
-        # Defaults for Gantt calculations if view_mode == 'gantt'
+    # Defaults for Gantt calculations if view_mode == 'gantt'
     gantt_dates = []
     gantt_tasks = []
     prev_start_date = ''
@@ -3291,7 +3325,9 @@ def print_view():
         if start_date_param:
             try:
                 gantt_start_date = date.fromisoformat(start_date_param)
-            except Exception:
+                if not 1900 < gantt_start_date.year < 9999:
+                    raise ValueError('Date out of range')
+            except ValueError:
                 gantt_start_date = today - timedelta(days=(today.weekday() + 1) % 7 + 7)
         else:
             sunday_offset = (today.weekday() + 1) % 7
@@ -3401,7 +3437,7 @@ def print_view():
                 'subtasks_percent': subtasks_percent
             })
 
-    return render_template('printable.html', tasks=tasks, projects=display_projects, all_projects=available_projects, members=members, teams=teams, view_mode=view_mode, prev_start_date=prev_start_date, next_start_date=next_start_date, period_title=period_title, gantt_dates=gantt_dates, gantt_tasks=gantt_tasks)
+    return render_template('printable.html', filter_summary=filter_summary, member_leads=member_leads, project_team_names=project_team_names, status_labels=PRINT_STATUS_LABELS, priority_labels=PRINT_PRIORITY_LABELS, tasks=tasks, projects=display_projects, all_projects=available_projects, members=members, teams=teams, view_mode=view_mode, prev_start_date=prev_start_date, next_start_date=next_start_date, period_title=period_title, gantt_dates=gantt_dates, gantt_tasks=gantt_tasks)
 
 
 @app.route('/calendar')

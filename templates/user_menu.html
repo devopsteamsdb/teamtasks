@@ -1,0 +1,4 @@
+{% if auth_user %}
+<span class="navbar-user" title="{{ auth_user.email }}">{{ auth_member.name_he if auth_member else auth_user.name }}</span>
+<a href="{{ url_for('auth.logout') }}" class="navbar-logout">יציאה</a>
+{% endif %}

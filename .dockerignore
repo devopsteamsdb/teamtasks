@@ -16,6 +16,8 @@ build/
 instance/
 uploads/
 scripts/
+dev/
 .env
+.venv/
 *.bak*
 .DS_Store

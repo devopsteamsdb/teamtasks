@@ -1,8 +1,10 @@
 // UI Manipulation
-import { state, setTeams, setMembers, setProjects, setSpecialDays, setLastUpdateTimestamp } from './state.js';
+import { state, getStatusFilter, activeMemberLeadsProjects, setTeams, setMembers, setProjects, setSpecialDays, setLastUpdateTimestamp } from './state.js';
 import { formatDateFromISO, getStatusFromClass, getFlatpickrConfig } from './utils.js';
 import { renderGantt } from './gantt.js';
 import { updateKanbanCounters } from './kanban.js';
+import { syncNavbarMenu } from './navbar_menu.js';
+import { focusModal, restoreFocus } from './keyboard.js';
 import { renderReport } from './report.js?v=9';
 import {
     fetchPageContent,
@@ -129,7 +131,7 @@ export function initializeFlatpickr() {
 export function populateDropdowns() {
     const teams = state.teams || [];
     const options = teams.map(team =>
-        `<option value="${team.id}">${team.name_he}</option>`
+        `<option value="${team.id}">${escapeHtml(team.name_he)}</option>`
     ).join('');
 
     const defaultOption = '<option value="">בחר צוות...</option>';
@@ -144,12 +146,12 @@ export function populateProjectDropdowns() {
 
     const activeOptions = activeProjects.map(p => {
         const teamIds = (p.team_ids || (p.teams ? p.teams.map(t => t.id) : [])).join(',');
-        return `<option value="${p.name}" data-id="${p.id}" data-team-ids="${teamIds}">${p.name}</option>`;
+        return `<option value="${escapeHtml(p.name)}" data-id="${p.id}" data-team-ids="${teamIds}">${escapeHtml(p.name)}</option>`;
     }).join('');
 
     const allOptions = allProjects.map(p => {
         const teamIds = (p.team_ids || (p.teams ? p.teams.map(t => t.id) : [])).join(',');
-        return `<option value="${p.name}" data-id="${p.id}" data-team-ids="${teamIds}">${p.name}</option>`;
+        return `<option value="${escapeHtml(p.name)}" data-id="${p.id}" data-team-ids="${teamIds}">${escapeHtml(p.name)}</option>`;
     }).join('');
 
     if (elements.createTaskProject) elements.createTaskProject.innerHTML = activeOptions;
@@ -162,7 +164,7 @@ export function populateProjectTeamCheckboxes() {
     elements.projectTeamsSelect.innerHTML = teams.map(team => `
         <label class="project-team-checkbox">
             <input type="checkbox" value="${team.id}">
-            <span>${team.name_he}</span>
+            <span>${escapeHtml(team.name_he)}</span>
         </label>
     `).join('');
 }
@@ -171,11 +173,11 @@ export function populateProjectLeaderCheckboxes() {
     const members = state.members || [];
     if (!elements.projectLeadersSelect) return;
     elements.projectLeadersSelect.innerHTML = members.map(member => `
-        <label class="project-leader-checkbox" title="${member.name_he}${member.team_name ? ' - ' + member.team_name : ''}">
+        <label class="project-leader-checkbox" title="${escapeHtml(member.name_he)}${member.team_name ? ' - ' + escapeHtml(member.team_name) : ''}">
             <input type="checkbox" value="${member.id}">
-            <img src="/uploads/avatars/${member.avatar_path}" class="avatar-sm"
+            <img src="/uploads/avatars/${escapeHtml(member.avatar_path)}" class="avatar-sm"
                 onerror="this.src='/static/images/default.png'">
-            <span>${member.name_he}</span>
+            <span>${escapeHtml(member.name_he)}</span>
         </label>
     `).join('');
 }
@@ -186,11 +188,11 @@ export function populateMemberCheckboxes() {
 
     containers.forEach(container => {
         container.innerHTML = members.map(member => `
-            <label class="member-checkbox" title="${member.name_he} - ${member.team_name}">
-                <input type="checkbox" value="${member.name_en}"
-                    data-img="/uploads/avatars/${member.avatar_path}">
-                <img src="/uploads/avatars/${member.avatar_path}" class="avatar-sm"
-                    onerror="this.src='/static/images/default.png'"> ${member.name_he}
+            <label class="member-checkbox" title="${escapeHtml(member.name_he)} - ${escapeHtml(member.team_name)}">
+                <input type="checkbox" value="${escapeHtml(member.name_en)}"
+                    data-img="/uploads/avatars/${escapeHtml(member.avatar_path)}">
+                <img src="/uploads/avatars/${escapeHtml(member.avatar_path)}" class="avatar-sm"
+                    onerror="this.src='/static/images/default.png'"> ${escapeHtml(member.name_he)}
             </label>
         `).join('');
     });
@@ -225,7 +227,7 @@ export function openCreateProjectModal() {
     }
 
     elements.projectModal.style.display = 'block';
-    if (elements.projectModalNameInput) elements.projectModalNameInput.focus();
+    focusModal(elements.projectModal, elements.projectModalNameInput);
 }
 
 export function openEditProjectModal(projectId) {
@@ -269,7 +271,7 @@ export function openEditProjectModal(projectId) {
     }
 
     elements.projectModal.style.display = 'block';
-    if (elements.projectModalNameInput) elements.projectModalNameInput.focus();
+    focusModal(elements.projectModal, elements.projectModalNameInput);
 }
 
 export function getSelectedProjectTeamIds() {
@@ -291,20 +293,13 @@ export function openEditModal(taskItem) {
     elements.taskNameInput.value = taskNameElem ? taskNameElem.textContent.trim() : '';
     elements.taskNotes.value = taskItem.dataset.notes || '';
 
-    const statusBadge = taskItem.querySelector('.status-badge');
-    let statusClass = 'status-inprogress';
-    if (statusBadge) {
-        statusBadge.classList.forEach(cls => {
-            if (cls.startsWith('status-')) statusClass = cls;
-        });
-    }
-    elements.taskStatus.value = getStatusFromClass(statusClass);
+    elements.taskStatus.value = getStatusFromClass(taskItem.dataset.status);
     elements.taskPriority.value = taskItem.dataset.priority || 'none';
 
     const projectCard = taskItem.closest('.project-card');
-    if (projectCard && elements.taskProject) {
-        const projName = projectCard.dataset.projectName || (projectCard.querySelector('.project-name-text') ? projectCard.querySelector('.project-name-text').textContent.trim() : '');
-        elements.taskProject.value = projName;
+    if (elements.taskProject) {
+        // Kanban cards carry the project themselves; grid items take it from their project card
+        elements.taskProject.value = taskItem.dataset.project || (projectCard ? projectCard.dataset.projectName : '') || '';
     }
 
     // Reset and check members
@@ -359,6 +354,7 @@ export function openEditModal(taskItem) {
     loadAndRenderTaskComments(taskId);
 
     elements.modal.style.display = 'block';
+    focusModal(elements.modal);
 }
 
 // Subtasks and Comments UI helpers
@@ -433,12 +429,12 @@ export async function loadAndRenderTaskComments(taskId) {
 export function populateCommentAuthors() {
     if (!elements.commentAuthorSelect) return;
     const members = state.members || [];
-    const savedAuthor = localStorage.getItem('teamtasks_last_author') || '';
+    const savedAuthor = String(state.currentMemberId || localStorage.getItem('teamtasks_last_author') || '');
 
     let options = '<option value="">בחר/י מגיב/ה...</option>';
     options += members.map(m => {
         const isMatch = (savedAuthor && (savedAuthor === String(m.id) || savedAuthor === m.name_he || savedAuthor === m.name_en));
-        return `<option value="${m.id}" data-name="${m.name_he}" data-avatar="${m.avatar_path || 'default.png'}" ${isMatch ? 'selected' : ''}>${m.name_he}</option>`;
+        return `<option value="${m.id}" data-name="${escapeHtml(m.name_he)}" data-avatar="${escapeHtml(m.avatar_path || 'default.png')}" ${isMatch ? 'selected' : ''}>${escapeHtml(m.name_he)}</option>`;
     }).join('');
     options += `<option value="guest" data-name="חבר צוות" data-avatar="default.png" ${savedAuthor === 'guest' ? 'selected' : ''}>חבר צוות (אורח)</option>`;
     elements.commentAuthorSelect.innerHTML = options;
@@ -462,14 +458,14 @@ export function renderComments(comments, taskId) {
 
     elements.commentsList.innerHTML = list.map(c => `
         <div class="comment-item" data-id="${c.id}" data-task-id="${taskId}">
-            <img src="/uploads/avatars/${c.author_avatar || 'default.png'}"
+            <img src="/uploads/avatars/${escapeHtml(c.author_avatar || 'default.png')}"
                  class="comment-avatar"
                  onerror="this.src='/static/images/default.png'"
                  alt="${escapeHtml(c.author_name)}">
             <div class="comment-content-wrap">
                 <div class="comment-header">
                     <span class="comment-author">${escapeHtml(c.author_name)}</span>
-                    <span class="comment-date">${c.created_at || ''}</span>
+                    <span class="comment-date">${escapeHtml(c.created_at || '')}</span>
                     <button type="button" class="comment-delete-btn" data-id="${c.id}" title="מחק תגובה">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </button>
@@ -481,6 +477,7 @@ export function renderComments(comments, taskId) {
 }
 
 export function switchViewMode(mode) {
+    const previousStatusFilter = getStatusFilter();
     state.viewMode = mode;
     localStorage.setItem('teamtasks_view_mode', mode);
     if (document.body) {
@@ -518,7 +515,9 @@ export function switchViewMode(mode) {
     }
     updatePrintLink(mode);
 
-    if (mode === 'kanban') {
+    if (getStatusFilter() !== previousStatusFilter) {
+        applyFilters(); // Also renders the view
+    } else if (mode === 'kanban') {
         updateKanbanCounters();
     } else if (mode === 'gantt') {
         renderGantt();
@@ -535,14 +534,24 @@ export function updatePrintLink(mode = null) {
     if (activeMode === 'gantt') {
         params.set('view', 'gantt');
     }
-    if (state.activeTeamFilter && state.activeTeamFilter !== 'archive') {
+    if (state.activeTeamFilter === 'archive') {
+        params.set('mode', 'archive');
+    } else if (state.activeTeamFilter) {
         params.set('team', state.activeTeamFilter);
+    }
+    const search = elements.searchBox ? elements.searchBox.value.trim() : '';
+    if (search) {
+        params.set('q', search);
     }
     if (state.activeMemberFilter) {
         params.set('member', state.activeMemberFilter);
+        // The report lists only the member's own tasks, whatever the projects page shows
+        if (activeMode !== 'report' && !state.ownTasksOnly && activeMemberLeadsProjects()) {
+            params.set('led', '1');
+        }
     }
-    if (state.statusFilter && state.statusFilter !== 'all') {
-        params.set('status', state.statusFilter);
+    if (getStatusFilter() !== 'all') {
+        params.set('status', getStatusFilter());
     }
     if (state.priorityFilter && state.priorityFilter !== 'all') {
         params.set('priority', state.priorityFilter);
@@ -604,6 +613,7 @@ export function openCreateModal(projectName = null, teamId = null, initialStatus
     elements.createModal.style.display = 'block';
     elements.createModal.style.zIndex = 2000;
     elements.createModal.style.visibility = 'visible';
+    focusModal(elements.createModal, elements.createTaskNameInput);
 }
 
 let pendingRefresh = false;
@@ -635,6 +645,7 @@ export function closeModals() {
     if (elements.createModal) elements.createModal.style.display = 'none';
     if (elements.projectModal) elements.projectModal.style.display = 'none';
     state.currentTaskItem = null;
+    restoreFocus();
 
     if (pendingRefresh) {
         pendingRefresh = false;
@@ -936,7 +947,11 @@ export function getSelectedMembers(modalId) {
 }
 
 export function applyFilters() {
+    const statusFilter = getStatusFilter();
+    if (elements.filterStatus) elements.filterStatus.value = statusFilter;
+    syncNavbarMenu();
     const allTasks = document.querySelectorAll('.task-item');
+    let hiddenByStatusCount = 0;
 
     allTasks.forEach(task => {
         let visible = true;
@@ -983,7 +998,7 @@ export function applyFilters() {
             });
 
             let isProjectLeader = false;
-            if (!hasMember) {
+            if (!hasMember && !state.ownTasksOnly) {
                 let leaderList = (task.dataset.projectLeaders || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
                 if (leaderList.length === 0) {
                     const parentCard = task.closest('.project-card');
@@ -1006,15 +1021,11 @@ export function applyFilters() {
         }
 
         // Check Status Filter
-        if (state.statusFilter && state.statusFilter !== 'all' && visible) {
+        let hiddenByStatus = false;
+        if (statusFilter !== 'all' && visible) {
             const taskStatus = task.dataset.status;
-            if (state.statusFilter === 'not-done') {
-                if (taskStatus === 'status-done') {
-                    visible = false;
-                }
-            } else if (taskStatus !== state.statusFilter) {
-                visible = false;
-            }
+            hiddenByStatus = statusFilter === 'not-done' ? taskStatus === 'status-done' : taskStatus !== statusFilter;
+            if (hiddenByStatus) visible = false;
         }
 
         // Check Priority Filter
@@ -1027,6 +1038,9 @@ export function applyFilters() {
 
         if (task.classList.contains('search-hidden')) {
             visible = false;
+        } else if (hiddenByStatus && task.closest('.projects-grid')) {
+            // Every task appears both in the grid and in the kanban board: count it once
+            hiddenByStatusCount++;
         }
 
         if (visible) {
@@ -1036,7 +1050,8 @@ export function applyFilters() {
         }
     });
 
-    const hasStatusOrPriorityFilter = (state.statusFilter && state.statusFilter !== 'all') || (state.priorityFilter && state.priorityFilter !== 'all');
+    // The default status filter must not hide projects that have no tasks yet
+    const hasStatusOrPriorityFilter = Boolean(state.statusFilter && state.statusFilter !== 'all') || (state.priorityFilter && state.priorityFilter !== 'all');
     const isTaskFilterActive = (state.activeMemberFilter !== null) || hasStatusOrPriorityFilter;
     const searchQuery = (elements.searchBox ? elements.searchBox.value.trim().toLowerCase() : '');
 
@@ -1049,7 +1064,7 @@ export function applyFilters() {
         const totalTasksInCard = card.querySelectorAll('.task-item').length;
         const visibleTasks = card.querySelectorAll('.task-item:not(.filtered-hidden):not(.search-hidden)');
         const isMemberLeaderOfCard = Boolean(
-            state.activeMemberFilter && cardLeaderNames.includes(String(state.activeMemberFilter).trim().toLowerCase())
+            state.activeMemberFilter && !state.ownTasksOnly && cardLeaderNames.includes(String(state.activeMemberFilter).trim().toLowerCase())
         );
 
         let cardVisible = true;
@@ -1107,6 +1122,8 @@ export function applyFilters() {
         projectsGrid.style.display = (visibleProjectsCount === 0) ? 'none' : '';
     }
 
+    updateStatusNotice(statusFilter, hiddenByStatusCount);
+    updateLeaderScope();
     updateMemberFiltersVisibility();
     updateFilterValidationUI();
     updatePrintLink();
@@ -1116,6 +1133,32 @@ export function applyFilters() {
     } else if (state.viewMode === 'report') {
         renderReport();
     }
+}
+
+/** The switch between a leader's wide view and only their own tasks. */
+function updateLeaderScope() {
+    const control = document.getElementById('leaderScope');
+    if (!control) return;
+    control.hidden = !activeMemberLeadsProjects();
+    control.querySelectorAll('button').forEach(btn => {
+        btn.setAttribute('aria-pressed', String((btn.dataset.scope === 'own') === state.ownTasksOnly));
+    });
+}
+
+/** Quiet line above the projects. 'not-done' is the normal state, so only a different choice is marked. */
+function updateStatusNotice(statusFilter, hiddenCount) {
+    const isDefault = statusFilter === 'not-done';
+    if (elements.filterStatus) {
+        elements.filterStatus.classList.toggle('filter-active', !isDefault && statusFilter !== 'all');
+    }
+
+    const notice = document.getElementById('statusNotice');
+    if (!notice) return;
+    notice.hidden = hiddenCount === 0;
+    if (notice.hidden) return;
+    const kind = isDefault ? ['משימה אחת שהושלמה מוסתרת', 'משימות שהושלמו מוסתרות'] : ['משימה אחת מוסתרת', 'משימות מוסתרות'];
+    document.getElementById('statusNoticeText').textContent =
+        hiddenCount === 1 ? kind[0] : `${hiddenCount} ${kind[1]}`;
 }
 
 export function updateMemberFiltersVisibility() {
@@ -1259,9 +1302,6 @@ export async function refreshContent(attachedListenersCallback) {
             lastListenersCallback();
         }
 
-        if (elements.filterStatus && state.statusFilter) {
-            elements.filterStatus.value = state.statusFilter;
-        }
         if (elements.filterPriority && state.priorityFilter) {
             elements.filterPriority.value = state.priorityFilter;
         }

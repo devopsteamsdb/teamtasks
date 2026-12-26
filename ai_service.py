@@ -2,15 +2,8 @@ import os
 import json
 import logging
 import requests
-from dotenv import load_dotenv
 
-# Ensure .env is loaded
-project_dir = os.path.dirname(os.path.abspath(__file__))
-dotenv_path = os.path.join(project_dir, '.env')
-if os.path.exists(dotenv_path):
-    load_dotenv(dotenv_path)
-else:
-    load_dotenv()
+from settings_store import load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +12,7 @@ class AIService:
         self.reload_config()
 
     def reload_config(self):
+        load_settings()
         # Local airgapped OpenAI-compatible gateway settings
         self.openai_base_url = os.getenv('OPENAI_API_BASE') or os.getenv('AI_BASE_URL')
         self.openai_api_key = os.getenv('OPENAI_API_KEY') or os.getenv('AI_API_KEY') or 'sk-local'

@@ -195,11 +195,12 @@ class TestProjectLeaders(unittest.TestCase):
         self.assertIn('Bob Task In Alice Project', idx_html)
         self.assertNotIn('Bob Task Elsewhere', idx_html)
 
-        # 3. /print?member=alice (table view) + #memberFilter dropdown exists
+        # 3. Print is a personal report: only tasks assigned to alice herself
+        # /print?member=alice (table view) + #memberFilter dropdown exists
         pr_res = self.client.get('/print?member=alice')
         self.assertEqual(pr_res.status_code, 200)
         pr_html = pr_res.data.decode('utf-8')
-        self.assertIn('Bob Task In Alice Project', pr_html)
+        self.assertNotIn('Bob Task In Alice Project', pr_html)
         self.assertNotIn('Bob Task Elsewhere', pr_html)
         soup = BeautifulSoup(pr_html, 'html.parser')
         member_select = soup.select_one('select#memberFilter')
@@ -208,11 +209,21 @@ class TestProjectLeaders(unittest.TestCase):
         self.assertIsNotNone(selected_opt)
         self.assertEqual(selected_opt.get('value'), 'alice')
 
+        # led=1 adds the projects the member leads, and the page says so
+        self.assertIsNotNone(soup.select_one('select#ledFilter'))
+        led_html = self.client.get('/print?member=alice&led=1').data.decode('utf-8')
+        self.assertIn('Bob Task In Alice Project', led_html)
+        self.assertNotIn('Bob Task Elsewhere', led_html)
+        summary = BeautifulSoup(led_html, 'html.parser').select_one('.print-filter-summary').get_text()
+        self.assertIn('כולל פרויקטים בהובלה', summary)
+        bob_html = self.client.get('/print?member=bob').data.decode('utf-8')
+        self.assertNotIn('ledFilter', bob_html)
+
         # 4. /print?view=gantt&member=alice
         prg_res = self.client.get('/print?view=gantt&member=alice')
         self.assertEqual(prg_res.status_code, 200)
         prg_html = prg_res.data.decode('utf-8')
-        self.assertIn('Bob Task In Alice Project', prg_html)
+        self.assertNotIn('Bob Task In Alice Project', prg_html)
         self.assertNotIn('Bob Task Elsewhere', prg_html)
 
     def test_backup_and_restore_preserves_project_leaders(self):
